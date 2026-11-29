@@ -24,3 +24,8 @@ The1,915-source overlay alone supplies all missing identifiers for1,301of3,256ma
 Evidence: artifacts/reviewed-dpc-tests-green-nov26.xml, reviewed-dpc-complete-parity-nov26.json, reviewed-dpc-full-first-qualification-nov26.json and dpc-identity-originals-nov26/manifest.json. Whole originals and retained responses are in backend/tests/fixtures/reviewed_ordinary_identities/.
 
 The earlier8478b793CI and prepared853/854release chain are historical and must not be used to approve this revised head. Production stays852/151c4d71 while the bounded collector and frozen second validation run. Fresh exact-head CI, revised combined-source/release checks, full overlay publication/repeat/consumer acceptance and source activation remain separate gates. No deployment, canonical writes, source activation, pricing changes or sends occurred.
+
+
+## 2026-11-26 20:45 UTC: actual combined tree
+
+2026-11-26 20:45 UTC: Owner Approved continues the reviewed migration work. Isolated prospective combination of PR853/a7ca8309 and PR854/7d9975cd resolves four workflow/documentation conflicts, preserves both source histories and all32reviewed runtime file hashes. The actual combined workflow test list retains all24test files from both parents, both complete-original fixtures and every path trigger.603local tests pass/17local skips; combined Linux/PostgreSQL validation remains pending. This is a local integration candidate, not a production merge, deployment or source activation. Active collector/replay inputs are untouched.
