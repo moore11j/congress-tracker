@@ -11,6 +11,42 @@ NOW = datetime(2026, 11, 30, 20, tzinfo=timezone.utc)
 IDENTITY = dict(symbol='ABC', name='Example', exchange='NYSE', cik='0000000001')
 
 
+@pytest.mark.parametrize('requested', ['BRK.B', 'BRK/B', 'BRK-B'])
+def test_source_alias_keeps_requested_cache_identity(monkeypatch, requested):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.models import FundamentalsCache
+    from app.services.fundamentals_cache import upsert_fundamentals_cache, cached_fundamentals_by_symbol
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):return NOW
+    monkeypatch.setattr(reader, 'datetime', Clock)
+    prepared = {**preparation(), 'symbol': 'BRK-B'}
+    def cached(symbol, now):
+        assert symbol == 'BRK-B'
+        return prepared
+    def identity(symbol, now):
+        assert symbol == 'BRK-B'
+        return {**IDENTITY, 'symbol': 'BRK-B'}
+    def market(values, *, now):
+        assert values['symbol'] == requested
+        return values
+    monkeypatch.setattr(reader.preparation, '_cached', cached)
+    monkeypatch.setattr(reader, '_identity', identity)
+    monkeypatch.setattr(reader.finnhub_metrics, 'cached', lambda *a: None)
+    monkeypatch.setattr(reader, 'add_market', market)
+    values = reader.fetch_fundamentals(requested)
+    engine = create_engine('sqlite:///:memory:')
+    FundamentalsCache.__table__.create(engine)
+    with Session(engine) as db:
+        assert upsert_fundamentals_cache(db, values)
+        db.commit()
+        row = cached_fundamentals_by_symbol(db, [requested], provider='free_direct')[requested]
+        assert row.symbol == requested and row.roe == prepared['values']['roe']
+        assert json.loads(row.source_evidence_json)['cik'] == IDENTITY['cik']
+    engine.dispose()
+
+
 def preparation():
     return dict(symbol='ABC', source='sec_edgar', observed_at=(NOW-timedelta(hours=2)).isoformat(),
                 status='partial', period_date='2026-09-30',
