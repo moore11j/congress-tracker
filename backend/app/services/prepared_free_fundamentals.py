@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.db import SessionLocal
 from app.models import FundamentalsCache, InsightsSnapshot
 from app.services import sec_directory, sec_fundamentals_preparation as preparation, finnhub_metrics
+from app.utils.symbols import normalize_symbol
 
 VERSION = 'prepared_free_fundamentals_v1'
 
@@ -178,9 +179,13 @@ def add_market(values, *, now):
 
 def fetch_fundamentals(symbol, *, include_market=True):
     now = datetime.now(timezone.utc)
+    requested_symbol = normalize_symbol(symbol)
     symbol = sec_directory._symbol_key(symbol)
     if not symbol:
         raise ValueError('Invalid symbol')
     values = project(symbol, preparation._cached(symbol, now), _identity(symbol, now),
                      finnhub_metrics.cached(symbol, now), now=now)
+    # Source caches use SEC's explicit share-class key. Product caches and
+    # consumers retain the normalized symbol that was actually requested.
+    values['symbol'] = requested_symbol
     return add_market(values, now=now) if include_market else values
