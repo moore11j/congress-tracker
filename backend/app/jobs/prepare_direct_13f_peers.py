@@ -1,4 +1,4 @@
-"""Opt-in bounded institutional preparation; at most five committed chunks, no publication."""
+"""Opt-in preparation within the existing time/memory budget; no publication."""
 import json
 import os
 import time
@@ -34,9 +34,9 @@ def require_preparation_queue(queue, token, process_group):
         raise RuntimeError('not_exclusive_data_lane_owner')
 
 
-def prepare_chunks(session_factory, *, checkpoint, max_chunks=5):
+def prepare_chunks(session_factory, *, checkpoint, max_chunks=50):
     """Amortize process startup while committing each bounded chunk separately."""
-    if not 1 <= max_chunks <= 5:
+    if not 1 <= max_chunks <= 50:
         raise ValueError('Invalid preparation run limit')
     from sqlalchemy import text
     from app.services.direct_13f_preparation import advance_preparation
