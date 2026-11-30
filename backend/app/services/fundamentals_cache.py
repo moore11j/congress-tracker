@@ -1004,6 +1004,15 @@ def fundamentals_summary_from_cache_row(
                 source_note = ' '.join(note for note in (source_note, policy.get('basis')) if note)
         except (TypeError, ValueError, AttributeError):
             pass
+    if row.provider == 'free_direct' and missing_fields:
+        try:
+            evidence = json.loads(row.source_evidence_json or '{}')
+            if evidence.get('prepared_reader'):
+                gap_note = ('Comparable financial data is unavailable for this company.' if scored_count == 0
+                            else 'Some comparable financial metrics are unavailable and are excluded from this assessment.')
+                source_note = ' '.join(part for part in (source_note, gap_note) if part)
+        except (TypeError, ValueError):
+            pass
     return {
         "symbol": row.symbol,
         "status": status,

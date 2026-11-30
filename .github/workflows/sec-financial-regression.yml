@@ -6,6 +6,9 @@ on:
       - "backend/app/services/sec_*.py"
       - "backend/app/services/independent_fundamentals.py"
       - "backend/app/services/free_fundamentals.py"
+      - "backend/app/services/prepared_free_fundamentals.py"
+      - "backend/app/jobs/warm_prepared_fundamentals.py"
+      - "backend/tests/test_prepared_free_fundamentals.py"
       - "backend/app/services/fundamentals_cache.py"
       - "backend/tests/test_independent_fundamentals.py"
       - "backend/tests/fixtures/independent_fundamentals/**"
@@ -52,6 +55,7 @@ jobs:
         working-directory: backend
         run: >-
           python -m pytest
+          tests/test_prepared_free_fundamentals.py
           tests/test_independent_fundamentals.py
           tests/test_finnhub_metrics.py
           tests/test_finnhub_metric_identity.py

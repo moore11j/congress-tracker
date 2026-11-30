@@ -37,6 +37,10 @@ DELIVERY_COMMANDS = (
 # Manual maintenance has no calendar trigger. An operator explicitly enqueues
 # this fixed command, and the existing data lane prevents overlap with imports.
 MANUAL_JOBS = {
+    'maintenance-prepared-fundamentals-v1': {
+        'command': 'cd /app && python -m app.jobs.warm_prepared_fundamentals --limit 100',
+        'environment': {}, 'lane': 'data',
+    },
     'maintenance-institutional-prepared-capacity-v1': {
         'command': 'cd /app && python -m app.jobs.check_direct_13f_capacity',
         'environment': {'DIRECT_13F_CAPACITY_PREPARED': 'true'}, 'lane': 'data',
@@ -145,6 +149,7 @@ def database(path):
 
 
 RELEASE_PROTECTED_COMMANDS = {
+    'cd /app && python -m app.jobs.warm_prepared_fundamentals --limit 100',
     PORTFOLIO_COMMAND, OUTCOME_COMMAND, 'cd /app && python -m app.ingest_run --job all',
     'cd /app && python -m app.jobs.capture_direct_13f_evidence',
     'cd /app && python -m app.jobs.capture_institutional_peers',
