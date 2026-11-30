@@ -61,6 +61,10 @@ def combine(values, metrics):
 
 
 def fetch_fundamentals(symbol):
+    import os
+    if os.getenv('FUNDAMENTALS_PREPARED_READER_ENABLED', '0') == '1':
+        from app.services.prepared_free_fundamentals import fetch_fundamentals as prepared
+        return prepared(symbol)
     # SEC verifies issuer identity and preserves the independently selected
     # Massive market-data path. Neither fallback calls FMP.
     from app.services.independent_fundamentals import IndependentMetricsEligible
