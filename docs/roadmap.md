@@ -747,3 +747,5 @@ October15: [Form 4 backlog repair](form4-publication-fairness-2026-10-15.md) is 
 
 Shared domestic printed-zero recovery is implemented locally for MNOV, with complete-source and consumer evidence; not deployed. BFRG remains held on hidden nil conflicts. Institutional current-inventory capacity remains blocked by insufficient host headroom; source activation stays off. See [implementation and evidence](domestic-comparative-revenue-zeros-2026-11-18.md).
 
+
+2026-11-30: Owner approves final migration with explicitly unavailable financial gaps and unchanged scoring/history. Prepared-reader candidate connects existing qualified SEC/Finnhub caches, adds independent Massive market data, and keeps public activation default-off. Fifteen local cases pass; one read-only projection of 2554 current preparations has zero errors (1583 classified,971 unavailable). Manual warming uses the existing serialized data lane and release reservation. PR855 validation and production warming/cutover remain pending.

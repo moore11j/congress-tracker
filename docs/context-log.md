@@ -1316,3 +1316,5 @@ Request: continue migration. Changes: nine adapters, verified source receipt hel
 
 Implemented shared source-qualified domestic comparative revenue zeros and integrated bounded acquisition, calculation, cache validation and MNOV retry version. Complete original/consumer tests recover MNOV growth and margin expansion with preserved values, repeat and alert history; BFRG remains held on newly checked hidden nil facts. All49retained outputs/requests preserve exact parity. No release, activation, spending or sends. Linux CI and release review remain. See [report](domestic-comparative-revenue-zeros-2026-11-18.md).
 
+
+2026-11-30: Owner approves final migration with explicitly unavailable financial gaps and unchanged scoring/history. Prepared-reader candidate connects existing qualified SEC/Finnhub caches, adds independent Massive market data, and keeps public activation default-off. Fifteen local cases pass; one read-only projection of 2554 current preparations has zero errors (1583 classified,971 unavailable). Manual warming uses the existing serialized data lane and release reservation. PR855 validation and production warming/cutover remain pending.
