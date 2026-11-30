@@ -13,6 +13,10 @@ from app.services.fundamentals_cache import upsert_fundamentals_cache
 def run(*, limit=10, symbols=None, include_market=True):
     if not 1 <= limit <= 100:
         raise ValueError('Batch limit must be between 1 and 100')
+    from app.background_job_guard import check_background_job_guard
+    guard = check_background_job_guard('prepared-fundamentals-warming')
+    if not guard.proceed:
+        return dict(status='skipped', reason=guard.reason, processed=0, failed=[])
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
         if symbols is None:
@@ -39,6 +43,7 @@ def run(*, limit=10, symbols=None, include_market=True):
             result['processed'] += 1
         except Exception as exc:
             result['failed'].append(dict(symbol=symbol, error_type=type(exc).__name__))
+            break
         time.sleep(.25)
     return result
 
@@ -49,5 +54,7 @@ if __name__ == '__main__':
     parser.add_argument('--symbols')
     parser.add_argument('--without-market', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(run(limit=args.limit, symbols=args.symbols.split(',') if args.symbols else None,
-                         include_market=not args.without_market)))
+    result = run(limit=args.limit, symbols=args.symbols.split(',') if args.symbols else None,
+                 include_market=not args.without_market)
+    print(json.dumps(result))
+    raise SystemExit(1 if result['failed'] else 0)
