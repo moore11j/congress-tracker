@@ -122,6 +122,21 @@ def test_actual_postgres_prepared_publication_and_repeat(pg):
         assert batch.publish_13f_batch(db, identifier_documents=[], use_prepared_peers=True)['processed'] == 0
 
 
+def test_job_uses_available_budget_beyond_five_chunks(pg):
+    from sqlalchemy.orm import sessionmaker
+    from app.jobs.prepare_direct_13f_peers import prepare_chunks
+    factory = sessionmaker(bind=pg)
+    with factory() as db:
+        for serial in range(1, 151):
+            stage(db, document(serial=serial))
+    result = prepare_chunks(factory, checkpoint=lambda: None)
+    assert result['processed'] == 150 and result['chunks'] == 6
+    assert result['status'] == 'sweep_complete'
+    assert result['publication_writes'] == 0
+    with factory() as db:
+        assert preparation.preparation_fingerprint(db)['documents'] == 150
+
+
 def test_bounded_job_preserves_committed_chunks_on_interruption(pg):
     from sqlalchemy.orm import sessionmaker
     from app.jobs.prepare_direct_13f_peers import prepare_chunks
