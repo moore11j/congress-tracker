@@ -45,6 +45,9 @@ def _base_version_for_symbol(symbol):
         # Retry the retained incomplete cache, not an eligibility allowlist.
         from app.services.sec_domestic_revenue_zeros import VERSION as domestic_zero_version
         return VERSION+'_'+domestic_zero_version
+    if symbol == 'ADSE':
+        from app.services.sec_native_annual_history import VERSION as annual_version
+        return VERSION+'_'+annual_version
     if symbol == 'ADAG':
         from app.services.sec_primary_revenue_zero import VERSION as zero_version
         return VERSION+'_'+zero_version
