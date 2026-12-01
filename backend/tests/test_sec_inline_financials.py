@@ -98,6 +98,9 @@ def test_identical_duplicate_is_one_fact_and_original_bytes_have_provenance():
 @pytest.mark.parametrize('value,attrs,expected', [
     ('1,234.5', 'format="ixt:num-dot-decimal" scale="6"', 1234500000),
     ('12', 'sign="-" scale="3"', -12000),
+    ('.56', '', .56),
+    ('.53', 'sign="-" scale="3"', -530),
+    ('56.', '', 56),
     ('-', 'format="ixt:fixed-zero"', 0),
 ])
 def test_reported_transformations(value, attrs, expected):
@@ -110,6 +113,7 @@ def test_reported_transformations(value, attrs, expected):
     ('12', 'scale="99"'), ('12', 'continuedAt="other"'), ('12', 'xsi:nil="true"'),
     ('12', 'format="ixt:other"'), ('12', 'sign="+"'),
     ('12', 'format="fake:num-dot-decimal"'),
+    ('.', ''), ('1e3', ''), ('-.56', ''), ('1.2.3', ''),
 ])
 def test_unsupported_numeric_facts_do_not_become_values(value, attrs):
     with pytest.raises(inline.InlineFactsError): parse(document(primary=fact(value, attrs=attrs)))
