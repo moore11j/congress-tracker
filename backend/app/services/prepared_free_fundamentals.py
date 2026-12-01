@@ -6,6 +6,7 @@ filings, rewrite historical snapshots, or fall back to FMP.
 from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 import json
+import re
 from math import isfinite
 from zoneinfo import ZoneInfo
 
@@ -16,6 +17,21 @@ from app.services import sec_directory, sec_fundamentals_preparation as preparat
 from app.utils.symbols import normalize_symbol
 
 VERSION = 'prepared_free_fundamentals_v1'
+
+
+def _independent_identity(prepared, identity):
+    """Reuse the preparer's verified company source, never its rejected amounts."""
+    if not identity or not prepared or prepared.get('status') != 'unavailable':
+        return None
+    proof = prepared.get('source_evidence') or {}
+    cik = identity['cik']
+    expected_url = f'https://data.sec.gov/submissions/CIK{cik}.json'
+    if not proof:
+        return None
+    if (proof.get('cik') != cik or proof.get('company_url') != expected_url
+            or not re.fullmatch(r'[a-f0-9]{64}', str(proof.get('company_sha256', '')))):
+        raise ValueError('Unverified prepared independent issuer identity')
+    return {'url': expected_url, 'sha256': proof['company_sha256']}
 
 
 def _identity(symbol, now):
@@ -75,10 +91,16 @@ def project(symbol, prepared, identity, metrics, *, now):
             evidence = deepcopy(proof)
             evidence.update(prepared_reader=VERSION, preparation_observed_at=prepared['observed_at'])
             values.update(deepcopy(prepared['values']), period_date=period)
+    independent_company = _independent_identity(prepared, identity)
+    if independent_company:
+        from app.services.independent_fundamentals import VERSION as independent_version
+        evidence.update(independent_metrics=independent_version, company=independent_company,
+                        identity_observed_at=prepared['observed_at'])
+        evidence['limitations'] = ['SEC identity verified; no SEC financial amounts or periods admitted.']
     values['source_evidence_json'] = json.dumps(evidence, sort_keys=True)
-    # Only a qualified financial preparation supplies the existing combination
-    # contract. Unsupported identities do not inherit unrelated vendor metrics.
-    if values['period_date'] is not None and metrics and metrics.get('status') in {'partial', 'ok'}:
+    # The existing independent-metrics contract admits provider observations
+    # after SEC company verification, without claiming SEC financial coverage.
+    if (values['period_date'] is not None or independent_company) and metrics and metrics.get('status') in {'partial', 'ok'}:
         try:
             values = combine(values, metrics)
         except ValueError as exc:

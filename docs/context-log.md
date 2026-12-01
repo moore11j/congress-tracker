@@ -1324,3 +1324,5 @@ Implemented shared source-qualified domestic comparative revenue zeros and integ
 
 
 2026-11-30: Owner approves final migration with explicitly unavailable financial gaps and unchanged scoring/history. Prepared-reader candidate connects existing qualified SEC/Finnhub caches, adds independent Massive market data, and keeps public activation default-off. Fifteen local cases pass; one read-only projection of 2554 current preparations has zero errors (1583 classified,971 unavailable). Manual warming uses the existing serialized data lane and release reservation. PR855 validation and production warming/cutover remain pending.
+
+2026-12-01: Owner prioritizes closing coverage gaps before Walnut2.0 and requests GitHub reuse. Isolated prepared independent-metrics repair passes23 tests; one captured60-scope comparison has35current/19missing/6stale and restores90fields plus AB/BABA/DX classifications. No production deployment or scoring-method change. See docs/prepared-independent-metrics-2026-12-01.md.
