@@ -340,10 +340,10 @@ def amount(cells,start,end,scale):
     return float(value)
 
 
-def parse_table(table,*,issuer,filed,document_scope=None,currency_scope=None,periods_only=False,_nonempty_context=False,_expanded=False,_layout=False,_fiscal_periods=None,_font=False,_parent_deficit=False):
+def parse_table(table,*,issuer,filed,document_scope=None,currency_scope=None,periods_only=False,_nonempty_context=False,_expanded=False,_layout=False,_fiscal_periods=None,_font=False,_parent_deficit=False,_section_context=None):
     rows=grid(table)
     if not rows:return None
-    local=preceding_text(table, nonempty=_nonempty_context)
+    local=list(_section_context) if _section_context is not None else preceding_text(table, nonempty=_nonempty_context)
     def kind_for(value):
         if _font:
             from app.services.sec_statement_font_context import table_kind as font_kind
@@ -361,6 +361,7 @@ def parse_table(table,*,issuer,filed,document_scope=None,currency_scope=None,per
     def data_row(row):
         if not row or row[0]['start']!=0 or not re.search(r'[A-Za-z]',row[0]['text']):return False
         if re.search(r'in thousands|in millions|(?:months?|years?) ended|as of|as at',row[0]['text'],re.I):return False
+        if _section_context is not None and re.fullmatch(r'\(\$ millions(?: except earnings per share)?\)',row[0]['text']):return False
         return any(re.fullmatch(r'\(?-?[0-9][0-9,.]*\)?',c['text']) for c in row[1:])
     boundary=next((i for i,row in enumerate(rows) if data_row(row)),None)
     if boundary is None:return None
@@ -407,7 +408,7 @@ def parse_table(table,*,issuer,filed,document_scope=None,currency_scope=None,per
     if not issuer_key or not identified or not identified[-1]:
         if not _nonempty_context:
             return parse_table(table,issuer=issuer,filed=filed,document_scope=document_scope,
-                currency_scope=currency_scope,periods_only=periods_only,_nonempty_context=True,_expanded=_expanded,_layout=_layout,_fiscal_periods=_fiscal_periods,_font=_font)
+                currency_scope=currency_scope,periods_only=periods_only,_nonempty_context=True,_expanded=_expanded,_layout=_layout,_fiscal_periods=_fiscal_periods,_font=_font,_section_context=_section_context)
         raise TabularFinancialError('table_issuer_unproved')
     scales={Decimal('1000') for _ in re.finditer(r'\bin thousands\b',intro,re.I)}
     scales.update(Decimal('1000000') for _ in re.finditer(r'\bin (?:[€£¥]\s+|USD |EUR |CHF )?millions\b',intro,re.I))
@@ -486,6 +487,8 @@ def parse_table(table,*,issuer,filed,document_scope=None,currency_scope=None,per
     for row_number,row in enumerate(rows[boundary:],boundary):
         if not row:continue
         label=row[0]['text'];metric=metric_for(label,kind,issuer,expanded=_expanded,parent_deficit=_parent_deficit)
+        if _section_context is not None and kind=='cashflow' and clean(label).lower()=='net cash flows from operating activities':
+            metric='operating_cash_flow'
         if row_number in revenue_rows:metric=revenue_rows[row_number]
         if _font and kind=='income' and clean(label).lower()=='net loss for the period':
             metric='consolidated_income'
@@ -600,6 +603,8 @@ def extract(raw,*,source_url,company_raw,cover_raw,cover_url,symbol,cik,availabl
     from app.services.sec_statement_sections import extend
     if _expanded or _layout or _font or _parent_deficit:return result
     result=extend(result,raw,company_raw)
+    from app.services.sec_named_interim_sections import extend as named_interim
+    result=named_interim(result,raw,company_raw)
     from app.services.sec_statement_font_context import recover
     recovered=recover(result,tree,raw,source_url=source_url,company_raw=company_raw,
         cover_raw=cover_raw,cover_url=cover_url,symbol=symbol,cik=cik,available_by=available_by)

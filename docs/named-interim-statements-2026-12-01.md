@@ -1,0 +1,5 @@
+Recover explicitly named interim statements when a filing supplies a complete primary statement section followed by a matching notes section. Alcon currently fails HTML ownership/currency qualification and its interim report competes with a press-release link. The repair selects the explicitly labelled interim financial report, proves the named issuer/accounting/currency declarations, and binds values to printed columns inside the primary section.
+
+The retained four-original fixture recovers 28 observations, current ratio 2.4960629921259843 and two quarterly revenue rows. Consolidated income remains separate from parent income; no new leverage/ROE assumptions or existing scoring changes. Existing populated extractions and unrelated holds retain their output. Matching old holds retry once under the new policy.
+
+Validation: 16 focused cases pass, including source hashes, complete discovery/core/panel path and negative identity/currency/period/total cases. 109 existing section/table/font/discovery cases pass. Linux financial CI pending. No production deployment or new provider collection in this change.

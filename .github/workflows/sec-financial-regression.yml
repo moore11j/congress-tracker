@@ -93,6 +93,7 @@ jobs:
           tests/test_sec_font_statements.py
           tests/test_sec_statement_heading_order.py
           tests/test_sec_statement_sections.py
+          tests/test_sec_named_interim_sections.py
           tests/test_sec_tabular_financials.py
           tests/test_sec_statement_navigation.py
           tests/test_sec_statement_currency_scope.py

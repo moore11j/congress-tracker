@@ -1,0 +1,36 @@
+{
+  "originals": {
+    "https://data.sec.gov/submissions/CIK0001167379.json": {
+      "symbol": "ALC",
+      "url": "https://data.sec.gov/submissions/CIK0001167379.json",
+      "sha256": "04dda9889c2948223f8a6af48c338cfa346a90d89f8ab2137c4a07619efc514f",
+      "bytes": 89024,
+      "observed_at": "2026-12-01T04:23:25.696908+00:00",
+      "file": "company.json.gz"
+    },
+    "https://data.sec.gov/api/xbrl/companyfacts/CIK0001167379.json": {
+      "symbol": "ALC",
+      "url": "https://data.sec.gov/api/xbrl/companyfacts/CIK0001167379.json",
+      "sha256": "a685bfd70b43b2e2ef5c35ae97eb5f81cd01d48b2a010b9cee81516fd35c17e5",
+      "bytes": 1270589,
+      "observed_at": "2026-12-01T04:23:26.264301+00:00",
+      "file": "facts.json.gz"
+    },
+    "https://www.sec.gov/Archives/edgar/data/1167379/000116737926000033/form6-kxearningsreleaseand.htm": {
+      "symbol": "ALC",
+      "url": "https://www.sec.gov/Archives/edgar/data/1167379/000116737926000033/form6-kxearningsreleaseand.htm",
+      "sha256": "74dad457f45658c8f9bc5cf27065b828496548fcc7532364ca22431c9c80739e",
+      "bytes": 19535,
+      "observed_at": "2026-12-01T04:23:26.784599+00:00",
+      "file": "original-2.html.gz"
+    },
+    "https://www.sec.gov/Archives/edgar/data/1167379/000116737926000033/q32026interimfinancialrepo.htm": {
+      "symbol": "ALC",
+      "url": "https://www.sec.gov/Archives/edgar/data/1167379/000116737926000033/q32026interimfinancialrepo.htm",
+      "sha256": "79f0126e25a000acf0208d56c1ecb4adbaad4adb4fcbdb2bdfdd36fe5130b2c0",
+      "bytes": 993983,
+      "observed_at": "2026-12-01T04:23:27.428385+00:00",
+      "file": "original-3.html.gz"
+    }
+  }
+}

@@ -147,6 +147,9 @@ def validate_receipt(receipt,cover,*,now):
             from app.services.sec_statement_font_context import POLICY as font_policy, RETRY_REASONS as font_reasons
             if any(h['reason'] in font_reasons for h in holds) and receipt.get('statement_font_policy')!=font_policy:
                 return None
+            from app.services.sec_named_interim_sections import POLICY as named_policy, RETRY_REASONS as named_reasons
+            if any(h['reason'] in named_reasons for h in holds) and receipt.get('named_interim_section_policy')!=named_policy:
+                return None
         return deepcopy(receipt)
     except (ValueError,TypeError,KeyError,AttributeError) as exc:
         raise discovery.DiscoveryError('discovery_qualification_invalid') from exc
@@ -361,5 +364,8 @@ def inspect_candidate(company_raw,facts_raw,*,symbol,cik,available_by,observed_a
         from app.services.sec_statement_font_context import POLICY as font_policy, RETRY_REASONS as font_reasons
         if any(h['reason'] in font_reasons for h in receipt['holds']):
             receipt['statement_font_policy']=font_policy
+        from app.services.sec_named_interim_sections import POLICY as named_policy, RETRY_REASONS as named_reasons
+        if any(h['reason'] in named_reasons for h in receipt['holds']):
+            receipt['named_interim_section_policy']=named_policy
     receipt=validate_receipt(receipt,hint,now=observed_at)
     return {'receipt':receipt,'supplement':supplement}

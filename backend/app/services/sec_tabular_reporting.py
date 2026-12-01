@@ -248,7 +248,7 @@ def statement_link_candidates(tree, cover_url):
             label=tables.clean(' '.join(row[0].itertext()))
         if re.search(r'\b(?:to|will)\s+(?:announce|report)\b|\b(?:date|schedule)\s+(?:of|for)\b',label,re.I):
             continue
-        periodic=re.search(r'\bquarterly\s+statements?\b|\bhalf[ -]year\s+reports?\b',label,re.I)
+        periodic=re.search(r'\bquarterly\s+statements?\b|\bhalf[ -]year\s+reports?\b|\binterim\s+financial\s+reports?\b',label,re.I)
         if periodic or re.search(r'\bfinancial\s+(?:statements?|reports?|results?)\b|\b(?:press|earnings)\s+release\b',label,re.I):
             url=urljoin(cover_url,node.get('href'))
             if urldefrag(url)[0]==cover_url:continue
