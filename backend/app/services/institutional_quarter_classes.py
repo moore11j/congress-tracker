@@ -56,7 +56,9 @@ def _entries(period):
 
 @lru_cache(maxsize=1)
 def _qualified_identities():
-    raw=(ROOT/'qualified-identities.json').read_bytes()
+    # This generated JSON manifest has a canonical LF encoding on all hosts;
+    # the separate downloaded SEC originals retain exact byte hashes.
+    raw=(ROOT/'qualified-identities.json').read_text(encoding='utf-8').encode('utf-8')
     if len(raw)>300_000 or hashlib.sha256(raw).hexdigest()!='3adb1ccddbb8e01c55f4ef126417b7e0c205c23321860d699cb0205209d428ed':
         raise ValueError('SEC quarter issuer qualification checksum mismatch')
     return json.loads(raw)
