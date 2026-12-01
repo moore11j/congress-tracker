@@ -77,7 +77,9 @@ def _number(node, tree):
         if not re.fullmatch(r'(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?', value):
             raise InlineFactsError('unsupported_numeric_format')
         value = value.replace(',', '')
-    elif local is not None or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', value):
+    # An untransformed decimal may omit its integer part (for example .56).
+    # Keep sign, scale, bounds and transformed-number validation unchanged.
+    elif local is not None or not re.fullmatch(r'(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)', value):
         raise InlineFactsError('unsupported_numeric_format')
     scale = node.get('scale', '0')
     if not re.fullmatch(r'-?[0-9]', scale):

@@ -1,0 +1,26 @@
+{
+  "company": {
+    "symbol": "WMB",
+    "url": "https://data.sec.gov/submissions/CIK0000107263.json",
+    "sha256": "cf8b4036ac6e0938cc2aa1f237d2bf3c690a902cc9ba72dffd4e5d5cf3396b22",
+    "bytes": 159628,
+    "observed_at": "2026-12-01T04:23:32.781593+00:00",
+    "file": "company.gz"
+  },
+  "facts": {
+    "symbol": "WMB",
+    "url": "https://data.sec.gov/api/xbrl/companyfacts/CIK0000107263.json",
+    "sha256": "a38b0b57b26ca66457650d6dd0aa6206cf92e4ccf57396303e4769f04f710a67",
+    "bytes": 4894137,
+    "observed_at": "2026-12-01T04:23:33.304359+00:00",
+    "file": "facts.gz"
+  },
+  "filing": {
+    "symbol": "WMB",
+    "url": "https://www.sec.gov/Archives/edgar/data/107263/000010726326000036/wmb-20260930.htm",
+    "sha256": "d164d5620690b8177fd8bf28b6d009cbc15515e426ef3680cc5f9a0a7e1ef858",
+    "bytes": 3620113,
+    "observed_at": "2026-12-01T04:23:33.967799+00:00",
+    "file": "filing.gz"
+  }
+}
