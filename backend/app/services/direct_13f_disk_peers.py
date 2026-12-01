@@ -8,6 +8,7 @@ import json
 import sqlite3
 import tempfile
 import zlib
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
@@ -36,10 +37,11 @@ class DiskPeers:
         raw = json.dumps(compact, default=str, separators=(',', ':')).encode()
         if len(raw) > evidence.MAX_STREAM_SUMMARY_BYTES:
             raise ValueError('Single peer summary exceeds memory budget')
-        header = json.dumps([record.identity, record.metadata_json, record.content_hash, record.source_bytes]).encode()
+        header = json.dumps([record.identity, record.metadata_json, record.content_hash, record.source_bytes, len(raw)]).encode()
+        packed = zlib.compress(raw)
         cursor = self.db.execute('INSERT INTO peers(identity,metadata,sha,source_bytes,payload,digest,raw_size) VALUES (?,?,?,?,?,?,?)',
             (record.identity, record.metadata_json, record.content_hash, record.source_bytes,
-             zlib.compress(raw), hashlib.sha256(header + b'\0' + raw).hexdigest(), len(raw)))
+             packed, hashlib.sha256(header + b'\0' + packed).hexdigest(), len(raw)))
         self.db.executemany('INSERT INTO membership VALUES (?,?)',
             [('' if p is None else p, cursor.lastrowid) for p in periods])
 
@@ -58,6 +60,36 @@ class DiskPeers:
         self.directory.cleanup()
 
 
+@dataclass(frozen=True)
+class _DiskPeerRecord:
+    identity: str
+    metadata_json: str
+    content_hash: str
+    source_bytes: int
+    _packed: bytes
+    _raw_size: int
+    _resident_budget: int
+
+    @property
+    def compact(self):
+        # Provenance scans need only the verified header. Decode numeric values
+        # only for a value comparison, retaining the same bounded Decimal data.
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(self._packed, evidence.MAX_STREAM_SUMMARY_BYTES + 1)
+        if (not decoder.eof or decoder.unused_data or decoder.unconsumed_tail
+                or len(raw) != self._raw_size):
+            raise ValueError('Verified disk peer summary changed')
+        compact = json.loads(raw)
+        if compact is not None:
+            meta, reasons, totals = compact
+            compact = (meta, reasons, tuple((c, Decimal(s), Decimal(v)) for c, s, v in totals))
+        record = evidence.VerifiedPeerRecord(self.identity, self.metadata_json,
+            self.content_hash, self.source_bytes, compact)
+        if evidence._peer_record_resident_size(record) + len(self._packed) > self._resident_budget:
+            raise ValueError('Single decoded peer exceeds memory budget')
+        return compact
+
+
 class DiskRecords:
     def __init__(self, store, period, count, resident_budget):
         self.store, self.period, self.count = store, '' if period is None else period, count
@@ -69,20 +101,14 @@ class DiskRecords:
     def __iter__(self):
         cursor = self.store.db.execute('SELECT p.identity,p.metadata,p.sha,p.source_bytes,p.payload,p.digest,p.raw_size FROM peers p JOIN membership m ON m.peer_id=p.id WHERE m.period=? ORDER BY p.id', (self.period,))
         for identity, metadata, sha, size, packed, digest, expected_size in cursor:
-            decoder = zlib.decompressobj()
-            raw = decoder.decompress(packed, evidence.MAX_STREAM_SUMMARY_BYTES + 1)
-            header = json.dumps([identity, metadata, sha, size]).encode()
-            if (not decoder.eof or decoder.unused_data or decoder.unconsumed_tail
-                    or len(raw) != expected_size or hashlib.sha256(header + b'\0' + raw).hexdigest() != digest):
+            header = json.dumps([identity, metadata, sha, size, expected_size]).encode()
+            if (not 0 <= expected_size <= evidence.MAX_STREAM_SUMMARY_BYTES
+                    or hashlib.sha256(header + b'\0' + packed).hexdigest() != digest):
                 raise ValueError('Verified disk peer summary changed')
-            compact = json.loads(raw)
-            if compact is not None:
-                meta, reasons, totals = compact
-                compact = (meta, reasons, tuple((c, Decimal(s), Decimal(v)) for c, s, v in totals))
-            record = evidence.VerifiedPeerRecord(identity, metadata, sha, size, compact)
-            if evidence._peer_record_resident_size(record) > self.resident_budget:
-                raise ValueError('Single decoded peer exceeds memory budget')
-            yield record
+            header_record = evidence.VerifiedPeerRecord(identity, metadata, sha, size, None)
+            if evidence._peer_record_resident_size(header_record) + len(packed) > self.resident_budget:
+                raise ValueError('Single compressed peer exceeds memory budget')
+            yield _DiskPeerRecord(identity, metadata, sha, size, packed, expected_size, self.resident_budget)
 
 
 def prepare_disk_peer_groups(records, *, scopes):

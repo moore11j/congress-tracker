@@ -71,7 +71,7 @@ def test_metadata_budget_no_longer_grows_with_all_retained_peers(monkeypatch):
     assert not Path(directory).exists()
 
 
-@pytest.mark.parametrize('column,value', [('metadata', '{}'), ('payload', b'corrupt'), ('sha', 'changed')])
+@pytest.mark.parametrize('column,value', [('metadata', '{}'), ('payload', b'corrupt'), ('sha', 'changed'), ('raw_size', 1)])
 def test_disk_corruption_cannot_change_source_proof(column, value):
     groups = prepare_disk_peer_groups(evidence.verified_peer_records([document()]), scopes=None)
     cohort = groups[None]
@@ -80,6 +80,28 @@ def test_disk_corruption_cannot_change_source_proof(column, value):
         cohort.spool.db.execute(f'UPDATE peers SET {column}=?', (value,))
         with pytest.raises((ValueError, __import__('zlib').error)):
             list(cohort)
+    finally:cohort.close()
+
+
+def test_provenance_checks_do_not_decode_unused_values(monkeypatch):
+    from app.services import direct_13f_disk_peers as disk
+    source = document()
+    records = list(evidence.verified_peer_records([source]))
+    groups = prepare_disk_peer_groups(iter(records), scopes=None)
+    cohort = groups[None]
+    decoded = []
+    original = disk.zlib.decompressobj
+    def tracked():
+        decoded.append(1)
+        return original()
+    monkeypatch.setattr(disk.zlib, 'decompressobj', tracked)
+    try:
+        assert list(cohort) == [{'feed': 'sec_13f', 'metadata': json.loads(records[0].metadata_json), 'content_hash': records[0].content_hash}]
+        assert cohort.source_bytes == records[0].source_bytes
+        assert not decoded
+        _, parsed, _ = parse_document('sec_13f', source['raw'], source['metadata'])
+        assert list(cohort.values_for(parsed))
+        assert len(decoded) == 1
     finally:cohort.close()
 
 
