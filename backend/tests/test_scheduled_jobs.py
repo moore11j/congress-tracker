@@ -225,6 +225,21 @@ def test_external_retry_after_completion_never_enqueues_again(tmp_path):
         assert jobs.wait_external_request(db, '123-1', wait_seconds=0) == receipt
 
 
+def test_manual_publication_is_bounded_coalesced_and_serialized(tmp_path):
+    key='maintenance-institutional-publication-v1'
+    definition=jobs.MANUAL_JOBS[key]
+    assert definition['lane']=='data' and definition['environment']=={}
+    assert '--limit 100 ' in definition['command']
+    assert '--retry-waiting' not in definition['command'] and '--include-waiting' not in definition['command']
+    with jobs.database(tmp_path/'queue') as db:
+        jobs.enqueue(db,key,definition,now=1);jobs.enqueue(db,key,definition,now=2)
+        first=jobs.claim(db,'data',jobs.MANUAL_JOBS,now=3)
+        assert first['key']==key and first['pending_at']==1
+        assert jobs.claim(db,'data',jobs.MANUAL_JOBS,now=4) is None
+        jobs.finish(db,first,1,now=5)
+        assert jobs.claim(db,'data',jobs.MANUAL_JOBS,now=6) is None
+
+
 def test_external_requests_during_execution_wait_for_next_run(tmp_path):
     manifest = jobs.MANUAL_JOBS
     with jobs.database(tmp_path/'queue') as db:

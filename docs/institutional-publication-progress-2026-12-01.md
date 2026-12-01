@@ -8,4 +8,6 @@ Complete preparation still checks every source-bound cached payload. PostgreSQL 
 
 These uses follow PostgreSQL's documented [row-version semantics](https://www.postgresql.org/docs/16/ddl-system-columns.html) and [SHA-256 binary function](https://www.postgresql.org/docs/16/functions-binarystring.html). Physical versions are invalidation tokens, never event or filing identities.
 
-Tests cover prior-first publication when acquisition order is reversed, prepared publisher output, mutation of sources/preparations/metadata/membership, same-byte row updates, transaction age and absence of repeated payload reads. Exact Linux/PostgreSQL qualification and deployment remain pending.
+A manual maintenance command visits up to 100 never-published originals per run, within the existing 200-target and byte limits. It uses the same serialized data lane and has no calendar trigger or automatic retry. The ordinary hourly rotation is unchanged. The operator can drain first visits without spending half of every batch on holds whose evidence has not changed.
+
+Tests cover prior-first publication when acquisition order is reversed, prepared publisher output, mutation of sources/preparations/metadata/membership, same-byte row updates, transaction age and absence of repeated payload reads. The initial PostgreSQL suite passes 205 tests; the capture suite exposed one test-only schema initialization issue, now corrected and its two affected cases pass. The manual queue contract has an additional focused test. Final exact-head CI and deployment remain pending.

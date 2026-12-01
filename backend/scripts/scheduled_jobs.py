@@ -37,6 +37,10 @@ DELIVERY_COMMANDS = (
 # Manual maintenance has no calendar trigger. An operator explicitly enqueues
 # this fixed command, and the existing data lane prevents overlap with imports.
 MANUAL_JOBS = {
+    'maintenance-institutional-publication-v1': {
+        'command': 'cd /app && python -m app.jobs.publish_direct_13fs --limit 100 --identifier-manifest /app/config/sec_13f_identifiers.json --staged-identifiers --staged-references',
+        'environment': {}, 'lane': 'data',
+    },
     'maintenance-prepared-fundamentals-v1': {
         'command': 'cd /app && python -m app.jobs.warm_prepared_fundamentals --limit 100',
         'environment': {}, 'lane': 'data',
