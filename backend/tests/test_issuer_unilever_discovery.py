@@ -69,6 +69,22 @@ def test_quarter_and_year_end_call_identity(year,quarter,day,pdfday):
     assert parsed['has_qa'] and parsed['canonical_key']==f'UL:earnings_transcript:{year}:Q{quarter}'
     assert resolved==metadata and metadata['published_at'].startswith('2026-')
 
+
+def test_current_q3_official_release_wording_and_results_filename():
+    observed=datetime(2026,12,1,tzinfo=timezone.utc)
+    # Structural fixture for the official latest-results page observed Dec 1.
+    raw=index(quarter=3,day='28 October 2026').replace(
+        b'its Q3 Trading Statement',b'its Q3 2026 Trading Statement').replace(
+        b'unilever-q3-2026-transcript.pdf',b'unilever-q3-2026-results-transcript.pdf')
+    metadata=policy.parse_index(raw,company(),observed)[0]
+    assert metadata['published_at']=='2026-10-28'
+    assert metadata['url']=='https://www.unilever.com/files/unilever-q3-2026-results-transcript.pdf'
+    assert policy.parse_candidate(transcript(quarter=3,day='28th October 2026'),metadata,observed)[2]['has_qa']
+    for old,new in [(b'its Q3 2026',b'its Q3 2025'),
+                    (b'q3-2026-results',b'q2-2026-results'),
+                    (b'/files/',b'https://other.example/files/')]:
+        with pytest.raises(DirectSourceError):policy.parse_index(raw.replace(old,new),company(),observed)
+
 @pytest.mark.parametrize('old,new',[
  (b'/files/unilever-q2-2026-transcript.pdf',b'https://evil.example/unilever-q2-2026-transcript.pdf'),
  (b'/files/unilever-q2-2026-transcript.pdf',b'http://www.unilever.com/files/unilever-q2-2026-transcript.pdf'),
