@@ -171,6 +171,9 @@ def test_legacy_currency_hold_retries_once_and_qualified_receipt_is_unchanged(so
     assert reader.validate_receipt(old,cover,now=kw['observed_at']) is None
     from app.services.sec_tagged_ifrs_currency import POLICY as tagged_currency_policy
     old['tagged_currency_policy']=tagged_currency_policy
+    assert reader.validate_receipt(old,cover,now=kw['observed_at']) is None
+    from app.services.sec_named_interim_sections import POLICY as named_policy
+    old['named_interim_section_policy']=named_policy
     assert reader.validate_receipt(old,cover,now=kw['observed_at'])==old
     current=cover['qualification']
     assert current['status']=='qualified' and 'statement_section_policy' not in current
