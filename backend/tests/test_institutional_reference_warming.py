@@ -389,7 +389,7 @@ def test_unavailable_backlog_advances_across_daily_retry_boundaries(setup, monke
     assert len(calls)==8 and len({(r['cusip'],r['date']) for r in calls})==8
     assert all(r['completed_scopes']==2 for r in receipts)
     job.run()
-    assert calls[8:]==calls[:2]
+    assert calls[8:]==[{**q, 'market':'otc'} for q in calls[:2]]
     with factory() as db:
         state=json.loads(db.get(InsightsSnapshot,job.KEY).payload_json)
         assert len(state['attempted_at'])==8

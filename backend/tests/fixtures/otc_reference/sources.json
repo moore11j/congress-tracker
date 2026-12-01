@@ -1,0 +1,492 @@
+[
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "904678406",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=904678406&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "10f8fa7e5eb06a517501a1aeb25bef22",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "UNCRY",
+            "name": "UNICREDITO SPA UNSP/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG00HNL0H75",
+            "composite_figi": "BBG00HNL0GJ4",
+            "last_updated_utc": "2025-04-04T05:02:42.304Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "000c394cc31116218b7ea59733018f2368f3be784914a48a733b17d417d515d1",
+      "observed_at": "2026-12-01T03:20:33.104683+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG00HNL0GJ4",
+      "name": "UNICREDIT SPA-ADR",
+      "ticker": "UNCRY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG00HNL0GJ4",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG00HNL0H75",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "UNCRY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "001317205",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=001317205&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "7e57b6dbb280966c1c68db3e283f442a",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "AAGIY",
+            "name": "AIA GROUP LTD S/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG001V28NN4",
+            "composite_figi": "BBG001R3QP52",
+            "last_updated_utc": "2025-07-01T06:59:53.675Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "a3903322aaae343067c156db327b6c8678bb051e10e955b476f09a43bf8423f5",
+      "observed_at": "2026-12-01T03:20:33.803242+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG001R3QP52",
+      "name": "AIA GROUP LTD-SP ADR",
+      "ticker": "AAGIY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG001R3QP52",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG001V28NN4",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "AAGIY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "054536107",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=054536107&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "a119c9fe716292a6b7aadfe7f82a0c05",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "AXAHY",
+            "name": "AXA S/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG001S91BS1",
+            "composite_figi": "BBG000BL3H54",
+            "last_updated_utc": "2026-09-03T18:51:30.905Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "db9df0d3f6ce548dac231dc0dd7ef51b445bcc0b8e840b9b3549168be2705213",
+      "observed_at": "2026-12-01T03:20:34.449009+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG000BL3H54",
+      "name": "AXA -SPONS ADR",
+      "ticker": "AXAHY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG000BL3H54",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG001S91BS1",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "AXAHY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "15234Q207",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=15234Q207&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "0548bb245b0fd442734d995d38ae2f9a",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "AXIAY",
+            "name": "AXIA ENERGIA S/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG001S8FGT6",
+            "composite_figi": "BBG000BL5Q89",
+            "last_updated_utc": "2026-08-10T05:00:29.892Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "3a97c137a1f117cefa9b1892ca3cc64b946235c78a9ee0967b754e8d1cc939fa",
+      "observed_at": "2026-12-01T03:20:35.102296+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG000BL5Q89",
+      "name": "AXIA ENERGIA-ADR",
+      "ticker": "AXIAY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG000BL5Q89",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG001S8FGT6",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "AXIAY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "45662N103",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=45662N103&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "2585479cc45575f1eeab29572e2cf1cd",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "IFNNY",
+            "name": "INFINEON TECHS AG S/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG001S7NY10",
+            "composite_figi": "BBG000BG3DK7",
+            "last_updated_utc": "2026-05-06T18:55:16.207Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "14323f41a596ca9ea0c10ab2cb63559969a6465c112689a52011f1ac70062b6c",
+      "observed_at": "2026-12-01T03:20:35.820329+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG000BG3DK7",
+      "name": "INFINEON TECHNOLOGIES-ADR",
+      "ticker": "IFNNY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG000BG3DK7",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG001S7NY10",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "IFNNY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "54211Y107",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=54211Y107&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "ed66f2a79d12447107cca30e39ab844e",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "LSEGY",
+            "name": "LONDON STOCK EXCHG S/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG01YKJ7SB9",
+            "composite_figi": "BBG01YKJ7RD9",
+            "last_updated_utc": "2026-03-26T20:06:42.005Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "a5a58f3452c7ca66df1fe5cab2be5fbe4eaed8989dea15656814e78719a67a09",
+      "observed_at": "2026-12-01T03:20:36.380275+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG01YKJ7RD9",
+      "name": "LONDON STOCK EX GRP ADR SPON",
+      "ticker": "LSEGY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG01YKJ7RD9",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG01YKJ7SB9",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "LSEGY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "889110201",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=889110201&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "d2ac20c728bf362d0670f7119d6879f8",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "TELWY",
+            "name": "TOKYO ELECTRON LTD S/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG0254N13C0",
+            "composite_figi": "BBG0254N12D1",
+            "last_updated_utc": "2026-09-18T12:08:49.425Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "0fe5d42f0d6963f58491c40b68c93f141758ca94ef7444d9d5622ea868b472da",
+      "observed_at": "2026-12-01T03:20:36.921601+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG0254N12D1",
+      "name": "TOKYO ELECTRON LTD-SP ADR",
+      "ticker": "TELWY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG0254N12D1",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG0254N13C0",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "TELWY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "00762U200",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=00762U200&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "44779d43f201c485e5c7ad29e9e772f6",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "ATEYY",
+            "name": "ADVANTEST CORP SP/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG001S26WK3",
+            "composite_figi": "BBG000BZ2J87",
+            "last_updated_utc": "2026-09-14T18:54:53.932Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "444f8e88be0144d6c053b8e1cc4a70822669651eee8ca7a6a235aaf4dd977135",
+      "observed_at": "2026-12-01T03:20:37.660361+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG000BZ2J87",
+      "name": "ADVANTEST CORP- SPON ADR",
+      "ticker": "ATEYY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG000BZ2J87",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG001S26WK3",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "ATEYY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "29265W207",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=29265W207&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "4fa115cced99ec1829776a1f9ffaef0e",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "ENLAY",
+            "name": "ENEL SPA UNSP/ADR",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "ADRC",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG001T2F7Z1",
+            "composite_figi": "BBG000LCR376",
+            "last_updated_utc": "2025-04-08T05:01:03.631Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "08284541ddf30de379d94c5ee2da1f91135ceae275fe3a12e0939a2e19637752",
+      "observed_at": "2026-12-01T03:20:38.380478+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG000LCR376",
+      "name": "ENEL SPA - UNSPON ADR",
+      "ticker": "ENLAY",
+      "exchCode": "US",
+      "compositeFIGI": "BBG000LCR376",
+      "securityType": "ADR",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG001T2F7Z1",
+      "securityType2": "Depositary Receipt",
+      "securityDescription": "ENLAY"
+    }
+  },
+  {
+    "document": {
+      "provider": "massive_reference",
+      "query": {
+        "cusip": "313586109",
+        "date": "2026-09-30",
+        "market": "otc",
+        "active": "true",
+        "limit": 2
+      },
+      "source_url": "https://api.massive.com/v3/reference/tickers?cusip=313586109&market=otc&date=2026-09-30&active=true&limit=2",
+      "representation": "canonical_parsed_json",
+      "response": {
+        "status": "OK",
+        "request_id": "a5aadcdc2e7dc0ae87c872a964257908",
+        "has_more": false,
+        "results": [
+          {
+            "ticker": "FNMA",
+            "name": "FANNIE MAE",
+            "cik": null,
+            "market": "otc",
+            "locale": "us",
+            "currency_name": "USD",
+            "type": "CS",
+            "primary_exchange": "OTC Link",
+            "share_class_figi": "BBG001S5R8W3",
+            "composite_figi": "BBG000BJQ328",
+            "last_updated_utc": "2026-05-08T22:04:52.061Z",
+            "active": true
+          }
+        ]
+      },
+      "response_sha256": "632206d043c1bee9a9a7e96ee235a1d7c754a17ffbf7930dde270a0ad23452e6",
+      "observed_at": "2026-12-01T03:20:39.020379+00:00"
+    },
+    "openfigi": {
+      "figi": "BBG000BJQ328",
+      "name": "FANNIE MAE",
+      "ticker": "FNMA",
+      "exchCode": "US",
+      "compositeFIGI": "BBG000BJQ328",
+      "securityType": "Common Stock",
+      "marketSector": "Equity",
+      "shareClassFIGI": "BBG001S5R8W3",
+      "securityType2": "Common Stock",
+      "securityDescription": "FNMA"
+    }
+  }
+]

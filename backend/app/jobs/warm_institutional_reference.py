@@ -20,7 +20,7 @@ from app.db import SessionLocal
 from app.jobs.collect_direct_feeds import collector_lock
 from app.models import InsightsSnapshot, InstitutionalPosition, InstitutionalFiling
 from app.services.direct_feed_store import DirectFeedDocument
-from app.services.institutional_reference import FEED, capture_reference, stage_reference
+from app.services.institutional_reference import FEED, OTC_FEED, capture_reference, stage_reference, next_reference_market
 from app.services.institutional_sec_snapshot import mapped_symbol
 
 KEY = 'institutional-reference:warming:v1'
@@ -43,7 +43,7 @@ def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=N
         # Completed identities must not permanently occupy the bounded queue.
         # A later plan can then advance beyond its initial 5000-scope window.
         for key, raw in db.execute(select(DirectFeedDocument.source_key, DirectFeedDocument.parsed_json).where(
-                DirectFeedDocument.feed == FEED, DirectFeedDocument.status == 'parsed',
+                DirectFeedDocument.feed.in_([FEED, OTC_FEED]), DirectFeedDocument.status == 'parsed',
                 or_(*(DirectFeedDocument.source_key.like('%:' + period) for period in periods)))):
             try:
                 if json.loads(raw)['identity']['status'] == 'verified':
@@ -111,7 +111,7 @@ def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=N
         next_before_id = universe.get('source_scan_next_before_id')
         examined = universe.get('source_scan_documents', 0)
     prepared=set()
-    for row in db.scalars(select(DirectFeedDocument).where(DirectFeedDocument.feed==FEED,
+    for row in db.scalars(select(DirectFeedDocument).where(DirectFeedDocument.feed.in_([FEED, OTC_FEED]),
             DirectFeedDocument.source_key.in_(list(weights))) if weights else select(DirectFeedDocument).where(False)):
         try:
             if row.status=='parsed' and json.loads(row.parsed_json)['identity']['status']=='verified':
@@ -175,7 +175,13 @@ def _run_locked():
     results=[];attempts=plan.pop('attempted_at');cooldown=None
     for scope in plan['scopes']:
         try:
-            document=capture_reference(MassiveStocksClient(),cusip=scope['cusip'],report_period=scope['report_period'])
+            # A dated stock-market no-match can be an OTC listing. Use the next
+            # ordinary budgeted request, retaining the original stock evidence.
+            with SessionLocal() as db:
+                market = next_reference_market(db, cusip=scope['cusip'],
+                    report_period=scope['report_period'], observed_by=now.isoformat())
+            options = {'market': market} if market == 'otc' else {}
+            document=capture_reference(MassiveStocksClient(),cusip=scope['cusip'],report_period=scope['report_period'], **options)
             with SessionLocal() as db:
                 staged=stage_reference(db,document);db.commit()
             result={**scope,**staged}
