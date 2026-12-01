@@ -24,13 +24,15 @@ def _stamp(value):
     return result.astimezone(timezone.utc)
 
 
-def reference_query(cusip, report_period):
+def reference_query(cusip, report_period, *, market='stocks'):
+    if market not in {'stocks', 'otc'}:
+        raise ValueError('Unsupported reference market')
     if not isinstance(cusip, str) or not re.fullmatch(r'[A-Z0-9]{9}', cusip):
         raise ValueError('Invalid CUSIP identity')
     period = date.fromisoformat(str(report_period))
     if (period.month, period.day) not in {(3, 31), (6, 30), (9, 30), (12, 31)}:
         raise ValueError('Reference date must match the reporting quarter end')
-    return {'cusip': cusip, 'market': 'stocks', 'date': period.isoformat(), 'active': 'true', 'limit': 2}
+    return {'cusip': cusip, 'market': market, 'date': period.isoformat(), 'active': 'true', 'limit': 2}
 
 
 def _digest(payload):
@@ -71,9 +73,9 @@ def _reviewed_ordinary_listing(cusip, period, row, symbol):
     return evidence
 
 
-def capture_reference(client, *, cusip, report_period, observed_at=None):
+def capture_reference(client, *, cusip, report_period, observed_at=None, market='stocks'):
     """Exactly one API call; the caller owns quota, retry and scheduling policy."""
-    query = reference_query(cusip, report_period)
+    query = reference_query(cusip, report_period, market=market)
     requested_at = _stamp(observed_at) if observed_at else datetime.now(timezone.utc)
     if date.fromisoformat(query['date']) > requested_at.date():
         raise ValueError('Reference period is in the future')
@@ -97,7 +99,7 @@ def capture_reference(client, *, cusip, report_period, observed_at=None):
 
 def reference_identity(document, *, cusip, report_period, observed_by):
     """Return one verified candidate or an explicit coverage state, never guess."""
-    query = reference_query(cusip, report_period)
+    query = reference_query(cusip, report_period, market=document.get('query', {}).get('market'))
     expected_url = 'https://api.massive.com' + PATH + '?' + urlencode(query)
     if (document.get('provider') != SOURCE or document.get('query') != query
             or document.get('source_url') != expected_url
@@ -133,10 +135,10 @@ def reference_identity(document, *, cusip, report_period, observed_by):
         and row.get('share_class_figi') is None)
     ordinary_listing = _reviewed_ordinary_listing(cusip, query['date'], row, symbol)
     if (not symbol or not re.fullmatch(r'[A-Z]{1,6}(?:-[A-Z])?', symbol)
-            or row.get('market') != 'stocks' or row.get('locale') != 'us'
+            or row.get('market') != query['market'] or row.get('locale') != 'us'
             or str(row.get('currency_name', '')).lower() != 'usd' or row.get('active') is not True
             or row.get('type') not in {'CS', 'ETF', 'ADRC'}
-            or not (figi_valid or reviewed_listing or ordinary_listing)):
+            or not (figi_valid or (query['market'] == 'stocks' and (reviewed_listing or ordinary_listing)))):
         return {'status': 'held', 'reason': 'unsupported_reference_security'}
     updated = _stamp(row['last_updated_utc']) if row.get('last_updated_utc') else None
     if updated and updated > observed:
@@ -147,6 +149,8 @@ def reference_identity(document, *, cusip, report_period, observed_by):
             'observed_at': observed.isoformat(), 'provider_updated_at': updated.isoformat() if updated else None,
             'share_class_figi': row['share_class_figi'], 'security_type': row['type'],
             'source_availability_basis': 'reference_observed_at'}
+    if query['market'] == 'otc':
+        identity['market'] = 'otc'
     if reviewed_listing:
         identity.update(identity_basis='reviewed_cusip_issuer_us_listing', reviewed_sources=[
             'https://totalenergies.com/investors/shares-and-dividends/totalenergies-shares/totalenergies-shares-listed-on-the-nyse',
@@ -183,21 +187,40 @@ def resolve_reference_candidate(evidence, candidates):
 
 
 FEED = 'massive_reference'
+OTC_FEED = 'massive_otc_reference'
 
 
-def load_reference(db, *, cusip, report_period):
+def _feed(market):
+    if market not in {'stocks', 'otc'}:
+        raise ValueError('Unsupported reference market')
+    return OTC_FEED if market == 'otc' else FEED
+
+
+def load_reference(db, *, cusip, report_period, market='stocks'):
     """Read staged evidence only; public/canonical readers never call the API."""
     from sqlalchemy import select
     from app.services.direct_feed_store import DirectFeedDocument, DirectFeedRevision
-    query = reference_query(cusip, report_period)
+    query = reference_query(cusip, report_period, market=market)
     key = query['cusip'] + ':' + query['date']
     row = db.scalar(select(DirectFeedDocument).where(
-        DirectFeedDocument.feed == FEED, DirectFeedDocument.source_key == key))
+        DirectFeedDocument.feed == _feed(market), DirectFeedDocument.source_key == key))
     if row is None:
         return None
     revision = db.scalar(select(DirectFeedRevision).where(
         DirectFeedRevision.document_id == row.id, DirectFeedRevision.content_hash == row.content_hash))
     return _verified_staged(row, revision, cusip=cusip, report_period=report_period)
+
+
+def next_reference_market(db, *, cusip, report_period, observed_by):
+    """Spend one existing request slot; alternate unresolved market observations."""
+    stock = load_reference(db, cusip=cusip, report_period=report_period)
+    if not stock or reference_identity(stock, cusip=cusip, report_period=report_period,
+            observed_by=observed_by).get('reason') != 'no_reference_match':
+        return 'stocks'
+    otc = load_reference(db, cusip=cusip, report_period=report_period, market='otc')
+    if otc is None or _stamp(otc['observed_at']) < _stamp(stock['observed_at']):
+        return 'otc'
+    return 'stocks'
 
 
 def _verified_staged(row, revision, *, cusip, report_period):
@@ -207,6 +230,8 @@ def _verified_staged(row, revision, *, cusip, report_period):
             or hashlib.sha256(revision.source_bytes).hexdigest() != row.content_hash):
         raise ValueError('Reference staging checksum mismatch')
     document = json.loads(revision.source_bytes)
+    if row.feed != _feed(document.get('query', {}).get('market')):
+        raise ValueError('Reference staging market mismatch')
     if row.source_url != document.get('source_url'):
         raise ValueError('Reference staging URL mismatch')
     reference_identity(document, cusip=cusip, report_period=report_period,
@@ -215,7 +240,8 @@ def _verified_staged(row, revision, *, cusip, report_period):
 
 
 MAX_REFERENCE_SCOPES = 100_000
-REFERENCE_QUERY_SCOPES = 5000
+# Two market bind parameters retain the existing 5,001-parameter SQL bound.
+REFERENCE_QUERY_SCOPES = 4999
 MAX_REFERENCE_BYTES = 20_000_000
 
 
@@ -238,7 +264,7 @@ def load_reference_batch(db, scopes):
         query = select(DirectFeedDocument, DirectFeedRevision).outerjoin(DirectFeedRevision,
             (DirectFeedRevision.document_id == DirectFeedDocument.id) &
             (DirectFeedRevision.content_hash == DirectFeedDocument.content_hash)).where(
-                DirectFeedDocument.feed == FEED,
+                DirectFeedDocument.feed.in_([FEED, OTC_FEED]),
                 DirectFeedDocument.source_key.in_(ordered_keys[start:start + REFERENCE_QUERY_SCOPES]))
         for row, revision in db.execute(query):
             cusip, period = keys[row.source_key]
@@ -246,7 +272,7 @@ def load_reference_batch(db, scopes):
             if total > MAX_REFERENCE_BYTES:
                 raise ValueError('Reference evidence exceeds 20 MB')
             documents.append(_verified_staged(row, revision, cusip=cusip, report_period=period))
-    return sorted(documents, key=lambda d: (d['query']['date'], d['query']['cusip']))
+    return sorted(documents, key=lambda d: (d['query']['date'], d['query']['cusip'], d['query']['market']))
 
 
 def stage_reference(db, document):
@@ -256,9 +282,11 @@ def stage_reference(db, document):
         raise ValueError('Reference staging session has unrelated pending changes')
     query = document.get('query', {})
     cusip, period = query.get('cusip'), query.get('date')
+    market = query.get('market')
+    feed = _feed(market)
     identity = reference_identity(document, cusip=cusip, report_period=period,
                                   observed_by=document['observed_at'])
-    saved = load_reference(db, cusip=cusip, report_period=period)
+    saved = load_reference(db, cusip=cusip, report_period=period, market=market)
     if saved is not None:
         def facts(item):
             return {key: value for key, value in item['response'].items() if key != 'request_id'}
@@ -270,7 +298,7 @@ def stage_reference(db, document):
             from sqlalchemy import select
             from app.services.direct_feed_store import DirectFeedDocument
             row = db.scalar(select(DirectFeedDocument).where(
-                DirectFeedDocument.feed == FEED, DirectFeedDocument.source_key == cusip + ':' + period))
+                DirectFeedDocument.feed == feed, DirectFeedDocument.source_key == cusip + ':' + period))
             parsed = dumps({'identity': identity})
             if row.parsed_json != parsed:
                 row.parsed_json = parsed
@@ -280,7 +308,7 @@ def stage_reference(db, document):
     raw = dumps(document).encode()
     metadata = {'key': cusip + ':' + period, 'url': document['source_url'],
                 'cusip': cusip, 'report_period': period, 'representation': 'canonical_parsed_json'}
-    row = discover(db, FEED, metadata)
+    row = discover(db, feed, metadata)
     record_document(db, row, raw, raw.decode(), {'identity': identity})
     return {'status': 'staged', 'identity_status': identity['status'], 'identity_reason': identity.get('reason'),
             'document_id': row.id, 'content_hash': row.content_hash, 'public_writes': 0}
