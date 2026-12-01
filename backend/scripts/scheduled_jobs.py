@@ -37,6 +37,10 @@ DELIVERY_COMMANDS = (
 # Manual maintenance has no calendar trigger. An operator explicitly enqueues
 # this fixed command, and the existing data lane prevents overlap with imports.
 MANUAL_JOBS = {
+    'maintenance-institutional-holder-indexes-v1': {
+        'command': 'cd /app && python -m app.jobs.migrate_institutional_holder_indexes --apply',
+        'environment': {}, 'lane': 'data',
+    },
     'maintenance-institutional-publication-v1': {
         'command': 'cd /app && python -m app.jobs.publish_direct_13fs --limit 100 --identifier-manifest /app/config/sec_13f_identifiers.json --staged-identifiers --staged-references',
         'environment': {}, 'lane': 'data',
@@ -154,6 +158,7 @@ def database(path):
 
 RELEASE_PROTECTED_COMMANDS = {
     MANUAL_JOBS['maintenance-institutional-publication-v1']['command'],
+    MANUAL_JOBS['maintenance-institutional-holder-indexes-v1']['command'],
     'cd /app && python -m app.jobs.warm_prepared_fundamentals --limit 100',
     PORTFOLIO_COMMAND, OUTCOME_COMMAND, 'cd /app && python -m app.ingest_run --job all',
     'cd /app && python -m app.jobs.capture_direct_13f_evidence',
