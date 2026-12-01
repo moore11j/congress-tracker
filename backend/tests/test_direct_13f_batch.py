@@ -330,6 +330,21 @@ def test_combined_batch_publishes_new_prior_before_retry_without_duplicates(db, 
     assert len(scans) == 1 and db.scalar(select(func.count()).select_from(Event)) == count
 
 
+@pytest.mark.parametrize('combined', [False, True])
+def test_first_visits_publish_prior_first_even_when_acquired_last(db, combined):
+    from test_direct_13f_preparation import warm
+    from app.services.direct_13f_preparation import ensure_prepared_13f_schema
+    ensure_prepared_13f_schema(db.bind)
+    prior, current = pair()
+    current_id = stage(db, current)
+    prior_id = stage(db, prior)
+    warm(db)
+    result = batch.publish_13f_batch(db, identifier_documents=[], limit=2, include_waiting=combined, use_prepared_peers=True)
+    assert [r['document_id'] for r in result['results']] == [prior_id, current_id]
+    assert result['results'][1]['derived_state'] == 'published'
+    assert result['feed_events'] > 0
+
+
 def test_combined_batch_rotates_holds_while_new_filings_keep_arriving(db):
     from test_direct_13f_publication import document
     held = []

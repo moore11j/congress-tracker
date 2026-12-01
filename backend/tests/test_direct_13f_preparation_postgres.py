@@ -433,3 +433,63 @@ def test_complete_10001_originals_in_bounded_chunks(pg):
         with patch.object(preparation, 'verified_peer_records', side_effect=AssertionError('Repeat parsed originals')):
             assert preparation.advance_preparation(db)['processed'] == 0
             db.commit()
+
+
+@pytest.mark.parametrize('mutation', ['source_bytes','payload','metadata','membership','same_bytes_version'])
+def test_revision_guard_detects_all_prepared_dependencies(pg, mutation):
+    from app.services import direct_13f_revision_guard as guard
+    with Session(pg) as db:
+        ident = stage(db, pair()[0]);warm(db)
+        expected = guard.capture(db)
+        preparation.preparation_fingerprint(db)
+        guard.verify(db, expected)
+        db.rollback()
+    with Session(pg) as other:
+        if mutation in ('source_bytes','same_bytes_version'):
+            row = other.scalar(select(DirectFeedRevision))
+            if mutation == 'source_bytes':
+                row.source_bytes = row.source_bytes.replace(b'10000000', b'20000000')
+            else:
+                other.execute(text('UPDATE direct_feed_revisions SET source_bytes=source_bytes'))
+        elif mutation == 'payload':
+            row = other.get(preparation.Prepared13FParse, ident)
+            row.payload_json = row.payload_json + ' '
+        elif mutation == 'metadata':
+            row = other.get(DirectFeedDocument, ident)
+            row.metadata_json = row.metadata_json + ' '
+        else:
+            stage(other, pair()[1])
+        other.commit()
+    with Session(pg) as db, pytest.raises(ValueError, match='preparation changed'):
+        guard.verify(db, expected)
+
+
+def test_revision_guard_age_bound_and_unchanged_payload_not_reread(pg, monkeypatch):
+    from app.services import direct_13f_revision_guard as guard
+    with Session(pg) as db:
+        for source in pair():stage(db, source)
+        warm(db)
+        expected=guard.capture(db);preparation.preparation_fingerprint(db);db.rollback()
+        monkeypatch.setattr(preparation,'_checked_payload',lambda *a: pytest.fail('Repeated prepared payload validation'))
+        guard.verify(db,expected)
+        with pytest.raises(ValueError,match='preparation changed'):
+            guard.verify(db,{**expected,'xid':expected['xid']-preparation.MAX_XID_AGE})
+
+
+def test_prepared_publisher_uses_revision_guard_between_commits(pg, monkeypatch):
+    from app.services import direct_13f_revision_guard as guard
+    with Session(pg) as db:
+        mappings(db)
+        select_feed_source(db,feed='sec_13f',provider='sec_edgar',publish_since=SINCE,
+                           expected_generation=0,reason='Owned fixture');db.commit()
+        prior,current=pair();current_id=stage(db,current);prior_id=stage(db,prior);warm(db)
+        full=[];light=[]
+        original=preparation.preparation_fingerprint;original_guard=guard.verify
+        def count_full(*a,**kw):full.append(1);return original(*a,**kw)
+        def count_guard(*a,**kw):light.append(1);return original_guard(*a,**kw)
+        monkeypatch.setattr(preparation,'preparation_fingerprint',count_full)
+        monkeypatch.setattr(guard,'verify',count_guard)
+        result=batch.publish_13f_batch(db,identifier_documents=[],limit=2,use_prepared_peers=True)
+        assert [r['document_id'] for r in result['results']]==[prior_id,current_id]
+        assert result['results'][1]['derived_state']=='published' and result['feed_events']>0
+        assert len(full)==2 and len(light)==3
