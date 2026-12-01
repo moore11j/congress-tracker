@@ -134,11 +134,21 @@ def reference_identity(document, *, cusip, report_period, observed_by):
         and row.get('primary_exchange') == 'XNYS' and row.get('type') == 'CS'
         and row.get('share_class_figi') is None)
     ordinary_listing = _reviewed_ordinary_listing(cusip, query['date'], row, symbol)
+    quarter_class = None
+    if (not figi_valid and not reviewed_listing and not ordinary_listing
+            and query['market'] == 'stocks' and row.get('type') == 'CS'
+            and row.get('share_class_figi') is None and row.get('composite_figi') is None
+            and re.fullmatch(r'[0-9]{1,10}', str(row.get('cik') or ''))
+            and int(row['cik']) > 0
+            and row.get('primary_exchange') in {'XNYS', 'XNAS', 'XASE', 'ARCX', 'BATS'}):
+        from app.services.institutional_quarter_classes import ordinary_class
+        quarter_class = ordinary_class(cusip, query['date'], symbol=symbol,cik=row['cik'],
+            exchange=row['primary_exchange'],observed_by=_stamp(observed_by))
     if (not symbol or not re.fullmatch(r'[A-Z]{1,6}(?:-[A-Z])?', symbol)
             or row.get('market') != query['market'] or row.get('locale') != 'us'
             or str(row.get('currency_name', '')).lower() != 'usd' or row.get('active') is not True
             or row.get('type') not in {'CS', 'ETF', 'ADRC'}
-            or not (figi_valid or (query['market'] == 'stocks' and (reviewed_listing or ordinary_listing)))):
+            or not (figi_valid or (query['market'] == 'stocks' and (reviewed_listing or ordinary_listing or quarter_class)))):
         return {'status': 'held', 'reason': 'unsupported_reference_security'}
     updated = _stamp(row['last_updated_utc']) if row.get('last_updated_utc') else None
     if updated and updated > observed:
@@ -160,6 +170,11 @@ def reference_identity(document, *, cusip, report_period, observed_by):
                         reviewed_sources=[ordinary_listing['source_url']] + [
                             source['source_url'] for source in ordinary_listing.get('supporting_sources', [])],
                         reviewed_identity_evidence=[ordinary_listing])
+    if quarter_class:
+        identity.update(identity_basis='dated_reference_and_sec_quarter_class',
+            reviewed_sources=[quarter_class['source_url']],reviewed_identity_evidence=[quarter_class],
+            observed_at=max(observed,datetime.fromisoformat(quarter_class['observed_at'])).isoformat(),
+            source_availability_basis='latest_reference_or_class_observation')
     return identity
 
 
