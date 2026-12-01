@@ -240,6 +240,16 @@ def test_manual_publication_is_bounded_coalesced_and_serialized(tmp_path):
         assert jobs.claim(db,'data',jobs.MANUAL_JOBS,now=6) is None
 
 
+def test_release_reservation_holds_new_manual_publication_until_released(tmp_path):
+    key='maintenance-institutional-publication-v1';definition=jobs.MANUAL_JOBS[key]
+    with jobs.database(tmp_path/'queue') as db:
+        db.execute('INSERT INTO release_hold(id,owner,expires_at) VALUES (1,?,?)',('owned-release',10))
+        jobs.enqueue(db,key,definition,now=1)
+        assert jobs.claim(db,'data',jobs.MANUAL_JOBS,now=2) is None
+        db.execute('DELETE FROM release_hold WHERE owner=?',('owned-release',))
+        assert jobs.claim(db,'data',jobs.MANUAL_JOBS,now=3)['key']==key
+
+
 def test_external_requests_during_execution_wait_for_next_run(tmp_path):
     manifest = jobs.MANUAL_JOBS
     with jobs.database(tmp_path/'queue') as db:

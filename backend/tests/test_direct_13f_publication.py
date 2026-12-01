@@ -183,6 +183,32 @@ def test_existing_holder_quarter_with_other_accession_is_held(db):
     assert count(db, InstitutionalFiling) == 1
 
 
+@pytest.mark.parametrize('cik', ['1092903', '0001092903', '0000001092903'])
+def test_holder_quarter_lookup_preserves_zero_padded_conflicts(db,cik):
+    publish(db,document())
+    filing=db.scalar(select(InstitutionalFiling));filing.cik=cik;db.commit()
+    result=publish(db,document(serial=3))
+    assert result['status']=='held' and result['reason']=='Existing holder-quarter accession requires reconciliation'
+    assert count(db,InstitutionalFiling)==1
+
+
+def test_new_holder_does_not_materialize_unrelated_quarter_filings(db):
+    from sqlalchemy import event
+    for number in range(100):
+        db.add(InstitutionalFiling(cik=str(2000000+number),accession_number=f'unrelated-{number}',
+            filing_date=date(2026,8,6),report_year=2026,report_quarter=2,
+            report_period_end=date(2026,6,30),form_type='13F-HR',raw_metadata_json='{}'))
+    db.commit();db.expunge_all()
+    def check_load(session,row):
+        if isinstance(row,InstitutionalFiling):
+            assert not (row.accession_number or '').startswith('unrelated-')
+    event.listen(db,'loaded_as_persistent',check_load)
+    try:
+        result=publish(db,document(quarter=2,serial=2))
+        assert result['inserted_filings']==1 and result['derived_state']=='historical_no_alerts'
+    finally:event.remove(db,'loaded_as_persistent',check_load)
+
+
 def test_changed_prior_state_is_not_silently_reused(db):
     mappings(db)
     prior = document(quarter=2, serial=2)
