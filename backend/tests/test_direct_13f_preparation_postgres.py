@@ -7,7 +7,7 @@ from unittest.mock import patch
 import uuid
 
 import pytest
-from sqlalchemy import create_engine, insert, select, text
+from sqlalchemy import create_engine, func, insert, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
@@ -483,13 +483,52 @@ def test_prepared_publisher_uses_revision_guard_between_commits(pg, monkeypatch)
         select_feed_source(db,feed='sec_13f',provider='sec_edgar',publish_since=SINCE,
                            expected_generation=0,reason='Owned fixture');db.commit()
         prior,current=pair();current_id=stage(db,current);prior_id=stage(db,prior);warm(db)
-        full=[];light=[]
+        full=[];light=[];payloads=[]
         original=preparation.preparation_fingerprint;original_guard=guard.verify
+        original_payload=preparation._checked_payload
+        expected_fingerprint=original(db)
+        def count_payload(*a,**kw):payloads.append(1);return original_payload(*a,**kw)
         def count_full(*a,**kw):full.append(1);return original(*a,**kw)
         def count_guard(*a,**kw):light.append(1);return original_guard(*a,**kw)
         monkeypatch.setattr(preparation,'preparation_fingerprint',count_full)
         monkeypatch.setattr(guard,'verify',count_guard)
+        monkeypatch.setattr(preparation,'_checked_payload',count_payload)
+        from app.services.direct_13f_disk_peers import preparation_manifest
+        assert preparation_manifest(db)==expected_fingerprint
         result=batch.publish_13f_batch(db,identifier_documents=[],limit=2,use_prepared_peers=True)
         assert [r['document_id'] for r in result['results']]==[prior_id,current_id]
         assert result['results'][1]['derived_state']=='published' and result['feed_events']>0
-        assert len(full)==2 and len(light)==3
+        assert len(full)==0 and len(light)==3 and len(payloads)==2
+
+
+def test_disk_preparation_still_checks_corrupt_payload_before_any_publication(pg):
+    with Session(pg) as db:
+        mappings(db)
+        select_feed_source(db,feed='sec_13f',provider='sec_edgar',publish_since=SINCE,
+                           expected_generation=0,reason='Owned fixture');db.commit()
+        for source in pair():stage(db,source)
+        warm(db)
+        db.execute(text("UPDATE prepared_13f_parses SET payload_json=payload_json || ' '"));db.commit()
+        with pytest.raises(ValueError,match='checksum changed'):
+            batch.publish_13f_batch(db,identifier_documents=[],limit=2,use_prepared_peers=True)
+        db.rollback()
+        assert db.scalar(select(func.count()).select_from(DirectFeedPublication))==0
+
+
+def test_disk_preparation_detects_change_after_verified_scan_before_publication(pg,monkeypatch):
+    from app.services.direct_feed_store import DirectFeedDocument
+    with Session(pg) as db:
+        mappings(db)
+        select_feed_source(db,feed='sec_13f',provider='sec_edgar',publish_since=SINCE,
+                           expected_generation=0,reason='Owned fixture');db.commit()
+        ids=[stage(db,source) for source in pair()];warm(db)
+        original=preparation.prepared_records
+        def changed(*args,**kwargs):
+            yield from original(*args,**kwargs)
+            with pg.begin() as other:
+                other.execute(text('UPDATE direct_feed_documents SET metadata_json=metadata_json WHERE id=:id'),{'id':ids[0]})
+        monkeypatch.setattr(preparation,'prepared_records',changed)
+        with pytest.raises(ValueError,match='preparation changed'):
+            batch.publish_13f_batch(db,identifier_documents=[],limit=2,use_prepared_peers=True)
+        db.rollback()
+        assert db.scalar(select(func.count()).select_from(DirectFeedPublication))==0

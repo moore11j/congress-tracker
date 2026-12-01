@@ -32,6 +32,6 @@ with Session(engine) as db:
  assert result['processed']==1 and result['cursor']==1
  receipt=dict(baseline_rss_kib=baseline,checkpoint_rss_kib=checks,max_checkpoint_kib=max(checks),post_parse_checkpoint_kib=checks[-1],peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,cpu_seconds=time.process_time()-cpu,wall_seconds=time.monotonic()-wall,result=result,payload_sha256=hashlib.sha256(payload.encode()).hexdigest(),payload_bytes=len(payload.encode()),original_sha256='9691a80faaf95c1198a8ae84509fa49548c9f3d108203105154d23b141abdfc1',external_calls=0,production_writes=0)
 engine.dispose();owned.cleanup()
+print(json.dumps(receipt), flush=True)
 assert receipt['payload_sha256']=='c86d2b74db07fda5b3c3fc7fcf95b72fa2a0f5fa9386ae4ac3728c2a85e1f65a'
 assert receipt['post_parse_checkpoint_kib']-receipt['baseline_rss_kib']<128*1024, 'Completed parse retained too much memory at checkpoint'
-print(json.dumps(receipt))

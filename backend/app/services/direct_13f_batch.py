@@ -320,14 +320,20 @@ def prepare_13f_batch(db, *, ids, identifier_documents, use_staged_references=Fa
         from app.services.direct_13f_preparation import prepared_records, preparation_fingerprint
         from app.services.direct_13f_evidence import prepare_verified_peer_groups
         tick = lambda: checkpoint('complete_peer_scan')
-        peer_fingerprint = preparation_fingerprint(db, checkpoint=tick)
-        groups = prepare_verified_peer_groups(prepared_records(db, checkpoint=tick),
-            scopes=value_scopes if report_periods is not None else None, spill_to_disk=True)
+        if peer_guard is not None:
+            from app.services.direct_13f_disk_peers import preparation_manifest, prepare_disk_peer_groups
+            peer_fingerprint = preparation_manifest(db, checkpoint=tick)
+            groups = prepare_disk_peer_groups(prepared_records(db, checkpoint=tick),
+                scopes=value_scopes if report_periods is not None else None)
+        else:
+            peer_fingerprint = preparation_fingerprint(db, checkpoint=tick)
+            groups = prepare_verified_peer_groups(prepared_records(db, checkpoint=tick),
+                scopes=value_scopes if report_periods is not None else None, spill_to_disk=True)
     else:
         groups = prepare_streamed_peer_groups(sources(),
             scopes=value_scopes if report_periods is not None else None, spill_to_disk=True)
     try:
-        if use_prepared_peers and preparation_fingerprint(db, checkpoint=tick) != peer_fingerprint:
+        if use_prepared_peers and peer_guard is None and preparation_fingerprint(db, checkpoint=tick) != peer_fingerprint:
             raise ValueError('Complete institutional preparation changed')
         if peer_guard is not None:
             from app.services.direct_13f_revision_guard import verify
@@ -341,7 +347,12 @@ def prepare_13f_batch(db, *, ids, identifier_documents, use_staged_references=Fa
         # quarter batches retain complete peer summaries and target order.
         evidence = {period: Prepared13FEvidence.build_for_cohort(identifier_documents, cohort)
                     for period, cohort in groups.items()}
-        comparisons = {record.identity: record for cohort in groups.values() for record in cohort.records}
+        if peer_guard is not None:
+            comparison_summary = next(iter(groups.values())).spool.summary()
+        else:
+            comparisons = {record.identity: record for cohort in groups.values() for record in cohort.records}
+            comparison_summary = dict(comparison_documents=len(comparisons),
+                comparison_bytes=sum(record.source_bytes for record in comparisons.values()))
         checkpoint('complete')
         return dict(groups=groups, evidence=evidence, references=references,
             target_periods=target_periods, reference_scopes=reference_scopes, peer_fingerprint=peer_fingerprint,
@@ -350,8 +361,7 @@ def prepare_13f_batch(db, *, ids, identifier_documents, use_staged_references=Fa
                 'comparison_periods': sorted(report_periods) if report_periods is not None else None,
                 'comparison_group_counts': {str(period): len(group) for period, group in groups.items()},
                 'reference_documents': len(references),
-                'comparison_documents': len(comparisons),
-                'comparison_bytes': sum(record.source_bytes for record in comparisons.values()),
+                **comparison_summary,
             })
 
     except BaseException:
