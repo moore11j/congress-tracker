@@ -153,6 +153,7 @@ def database(path):
 
 
 RELEASE_PROTECTED_COMMANDS = {
+    MANUAL_JOBS['maintenance-institutional-publication-v1']['command'],
     'cd /app && python -m app.jobs.warm_prepared_fundamentals --limit 100',
     PORTFOLIO_COMMAND, OUTCOME_COMMAND, 'cd /app && python -m app.ingest_run --job all',
     'cd /app && python -m app.jobs.capture_direct_13f_evidence',

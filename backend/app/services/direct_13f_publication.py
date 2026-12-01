@@ -199,11 +199,11 @@ def _project_new_13f(db, document, *, publish_since: date, identifier_documents=
     else:
         # Different/missing accessions in the same holder-quarter need explicit
         # reconciliation, never another representation of the same report.
-        for existing in db.scalars(select(InstitutionalFiling).where(
+        if db.scalar(select(InstitutionalFiling.id).where(
+                func.ltrim(InstitutionalFiling.cik, '0') == metadata['cik'].lstrip('0'),
                 InstitutionalFiling.report_year == metadata['report_year'],
-                InstitutionalFiling.report_quarter == metadata['report_quarter'])):
-            if existing.cik.lstrip('0') == metadata['cik'].lstrip('0'):
-                return held('Existing holder-quarter accession requires reconciliation')
+                InstitutionalFiling.report_quarter == metadata['report_quarter']).limit(1)) is not None:
+            return held('Existing holder-quarter accession requires reconciliation')
         for model in (InstitutionalPosition, InstitutionalPositionChange, InstitutionalActivityEvent):
             if db.scalar(select(model.id).where(func.ltrim(model.cik, '0') == metadata['cik'].lstrip('0'),
                     model.report_year == metadata['report_year'], model.report_quarter == metadata['report_quarter']).limit(1)):
