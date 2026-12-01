@@ -53,6 +53,8 @@ on:
       - "backend/app/services/direct_feed_store.py"
       - "backend/app/services/direct_13f_evidence.py"
       - "backend/app/services/direct_13f_batch.py"
+      - "backend/app/services/direct_13f_disk_peers.py"
+      - "backend/tests/test_direct_13f_disk_peers.py"
       - "backend/tests/test_direct_13f_streamed_peers.py"
       - "backend/tests/test_direct_13f_reference_mapping.py"
       - "backend/tests/test_direct_13f_identifier_enrichment.py"

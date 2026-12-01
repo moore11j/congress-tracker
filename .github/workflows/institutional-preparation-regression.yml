@@ -49,6 +49,7 @@ jobs:
           tests/test_direct_13f_batch.py tests/test_direct_13f_evidence.py tests/test_direct_13f_worker.py
           tests/test_direct_13f_publication.py tests/test_direct_13f_capacity.py
           tests/test_direct_13f_streamed_peers.py tests/test_direct_13f_prepared_evidence.py
+          tests/test_direct_13f_disk_peers.py
           -q --disable-warnings --junitxml=institutional-preparation-results.xml
       - name: Complete large-original memory and output proof
         working-directory: backend
