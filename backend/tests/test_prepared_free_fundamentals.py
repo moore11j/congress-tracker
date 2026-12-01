@@ -11,6 +11,53 @@ NOW = datetime(2026, 11, 30, 20, tzinfo=timezone.utc)
 IDENTITY = dict(symbol='ABC', name='Example', exchange='NYSE', cik='0000000001')
 
 
+def independent_inputs():
+    prepared = dict(symbol='ABC', source='sec_edgar', observed_at=(NOW-timedelta(hours=2)).isoformat(),
+        status='unavailable', reason='unsupported_current_financial_coverage',
+        values={'roe': 999, 'net_debt_to_ebitda': 999}, period_date='2026-09-30',
+        source_evidence=dict(cik=IDENTITY['cik'],
+            company_url='https://data.sec.gov/submissions/CIK0000000001.json', company_sha256='a'*64))
+    metrics=dict(symbol='ABC', source='finnhub', version=finnhub_metrics.VERSION, status='partial',
+        observed_at=(NOW-timedelta(hours=3)).isoformat(),
+        values={'revenue_growth': 12, 'roe': 15, 'ev_to_ebitda': 4},
+        fields={field: {'period_date': '2026-09-30'} for field in ('revenue_growth','roe','ev_to_ebitda')})
+    return prepared, metrics
+
+
+def test_independent_metrics_restore_assessment_without_rejected_sec_values():
+    from app.models import FundamentalsCache
+    from app.services.fundamentals_cache import fundamentals_summary_from_cache_row
+    prepared, metrics=independent_inputs()
+    before=deepcopy(prepared)
+    result=reader.project('ABC',prepared,IDENTITY,metrics,now=NOW)
+    assert result['roe']==15 and result['ev_to_ebitda']==4
+    assert 'net_debt_to_ebitda' not in result and result['period_date'] is None
+    assert result['fetched_at']==NOW-timedelta(hours=3)
+    proof=json.loads(result['source_evidence_json'])
+    assert proof['independent_metrics']=='independent_fundamental_metrics_v1'
+    assert proof['financial_status']=='unavailable'
+    assert prepared==before
+    summary=fundamentals_summary_from_cache_row(FundamentalsCache(**result),now=NOW)
+    assert summary['data_quality']['available']
+    assert 'SEC financial values are unavailable' in summary['context']['source_note']
+
+
+@pytest.mark.parametrize('field,value', [('cik','0000000002'),('company_url','https://example.com/company'),('company_sha256','bad')])
+def test_independent_metrics_reject_changed_company_proof(field,value):
+    prepared,metrics=independent_inputs();prepared['source_evidence'][field]=value
+    with pytest.raises(ValueError,match='independent issuer identity'):
+        reader.project('ABC',prepared,IDENTITY,metrics,now=NOW)
+
+
+def test_independent_metrics_require_company_proof_and_current_vendor_observation():
+    prepared,metrics=independent_inputs()
+    missing=deepcopy(prepared);missing.pop('source_evidence')
+    assert 'roe' not in reader.project('ABC',missing,IDENTITY,metrics,now=NOW)
+    metrics['observed_at']=(NOW-timedelta(days=2)).isoformat()
+    with pytest.raises(ValueError,match='Stale supplemental'):
+        reader.project('ABC',prepared,IDENTITY,metrics,now=NOW)
+
+
 @pytest.mark.parametrize('requested', ['BRK.B', 'BRK/B', 'BRK-B'])
 def test_source_alias_keeps_requested_cache_identity(monkeypatch, requested):
     from sqlalchemy import create_engine
