@@ -138,7 +138,7 @@ def preparation_manifest(db, *, checkpoint=lambda: None):
     version, xid = preparation.parser_version(), preparation._xid(db)
     digest = hashlib.sha256()
     count = 0
-    for row in preparation._inventory(db, checkpoint=checkpoint):
+    for row in preparation._inventory(db, checkpoint=checkpoint, descending=True):
         if not preparation._current(row, version, xid):
             raise ValueError('Complete institutional preparation pending')
         digest.update(json.dumps([row['id'], row['revision_id'], row['identity'], row['token'],
