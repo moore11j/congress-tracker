@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import cast, func, select
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.services.direct_feed_store import DirectFeedDocument, DirectFeedRevision
 from app.services.direct_feed_worker import DirectFeedPublication, _source_url
@@ -241,7 +242,7 @@ def _validate_batch_options(limit, retry_waiting, include_waiting):
         raise ValueError('Combined publication requires at least two slots and no retry-only mode')
 
 
-def select_13f_batch(db, *, generation, limit=100, retry_waiting=False, include_waiting=False):
+def select_13f_batch(db, *, generation, limit=100, retry_waiting=False, include_waiting=False, prioritize_historical=False):
     """Read the bounded ordered target plan without advancing retry state."""
     _validate_batch_options(limit, retry_waiting, include_waiting)
     if db.new or db.dirty or db.deleted:
@@ -254,12 +255,18 @@ def select_13f_batch(db, *, generation, limit=100, retry_waiting=False, include_
     if retry_waiting or include_waiting:
         position, expected_state = _retry_position(db, generation)
         retry_query = query.where(DirectFeedPublication.status.in_(('waiting', 'held')))
+    # Acquisition IDs need not be chronological: a current filing is often
+    # collected before its prior. Materialize old originals before current ones.
+    filing_day = (cast(DirectFeedDocument.metadata_json, JSONB)['filing_date'].astext
+                  if db.bind.dialect.name == 'postgresql'
+                  else func.json_extract(DirectFeedDocument.metadata_json, '$.filing_date'))
+    new_order = (filing_day, DirectFeedDocument.id) if prioritize_historical else (DirectFeedDocument.id,)
     if include_waiting:
         # Reserve half the batch for rotating retries and half for first visits.
         # Unused slots flow to the other group; originals are scanned only once.
         # Publish new priors first so a waiting current filing can use them now.
         new_ids = list(db.scalars(query.where(DirectFeedPublication.id.is_(None))
-            .order_by(DirectFeedDocument.id).limit(limit)))
+            .order_by(*new_order).limit(limit)))
         retry_ids = _retry_ids(db, retry_query, max(limit // 2, limit - len(new_ids)), position)
         ids = new_ids[:limit - len(retry_ids)] + retry_ids
     elif retry_waiting:
@@ -267,7 +274,7 @@ def select_13f_batch(db, *, generation, limit=100, retry_waiting=False, include_
         ids = retry_ids
     else:
         ids = list(db.scalars(query.where(DirectFeedPublication.id.is_(None))
-            .order_by(DirectFeedDocument.id).limit(limit)))
+            .order_by(*new_order).limit(limit)))
     if ids:
         ids, retry_ids = _bound_target_work(db, ids, retry_ids)
     return ids, retry_ids, expected_state
@@ -306,7 +313,10 @@ def prepare_13f_batch(db, *, ids, identifier_documents, use_staged_references=Fa
             checkpoint('complete_peer_scan')
             yield document
     peer_fingerprint = None
+    peer_guard = None
     if use_prepared_peers:
+        from app.services.direct_13f_revision_guard import capture
+        peer_guard = capture(db)
         from app.services.direct_13f_preparation import prepared_records, preparation_fingerprint
         from app.services.direct_13f_evidence import prepare_verified_peer_groups
         tick = lambda: checkpoint('complete_peer_scan')
@@ -319,6 +329,9 @@ def prepare_13f_batch(db, *, ids, identifier_documents, use_staged_references=Fa
     try:
         if use_prepared_peers and preparation_fingerprint(db, checkpoint=tick) != peer_fingerprint:
             raise ValueError('Complete institutional preparation changed')
+        if peer_guard is not None:
+            from app.services.direct_13f_revision_guard import verify
+            verify(db, peer_guard)
         checkpoint('references_and_evidence')
         references = []
         if use_staged_references:
@@ -332,6 +345,7 @@ def prepare_13f_batch(db, *, ids, identifier_documents, use_staged_references=Fa
         checkpoint('complete')
         return dict(groups=groups, evidence=evidence, references=references,
             target_periods=target_periods, reference_scopes=reference_scopes, peer_fingerprint=peer_fingerprint,
+            peer_guard=peer_guard,
             summary={
                 'comparison_periods': sorted(report_periods) if report_periods is not None else None,
                 'comparison_group_counts': {str(period): len(group) for period, group in groups.items()},
@@ -353,7 +367,7 @@ def publish_13f_batch(db, *, identifier_documents, limit=100, retry_waiting=Fals
         raise ValueError('Feed writer session has unrelated pending changes')
     generation = require_selected_source(db, 'sec_13f', 'sec_edgar').generation
     ids, retry_ids, expected_state = select_13f_batch(db, generation=generation, limit=limit,
-        retry_waiting=retry_waiting, include_waiting=include_waiting)
+        retry_waiting=retry_waiting, include_waiting=include_waiting, prioritize_historical=use_prepared_peers)
     if not ids:
         db.rollback()
         return {'status': 'ok', 'processed': 0, 'feed_events': 0, 'results': [], 'email_deliveries': 0}
@@ -368,6 +382,10 @@ def publish_13f_batch(db, *, identifier_documents, limit=100, retry_waiting=Fals
             return target_periods[document_id] if report_periods is not None else None
         def verify_prepared():
             if use_prepared_peers:
+                if prepared['peer_guard'] is not None:
+                    from app.services.direct_13f_revision_guard import verify
+                    verify(db, prepared['peer_guard'])
+                    return
                 from app.services.direct_13f_preparation import preparation_fingerprint
                 if preparation_fingerprint(db) != prepared['peer_fingerprint']:
                     raise ValueError('Complete institutional preparation changed')
