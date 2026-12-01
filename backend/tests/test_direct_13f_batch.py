@@ -333,6 +333,8 @@ def test_combined_batch_publishes_new_prior_before_retry_without_duplicates(db, 
 @pytest.mark.parametrize('combined', [False, True])
 def test_first_visits_publish_prior_first_even_when_acquired_last(db, combined):
     from test_direct_13f_preparation import warm
+    from app.services.direct_13f_preparation import ensure_prepared_13f_schema
+    ensure_prepared_13f_schema(db.bind)
     prior, current = pair()
     current_id = stage(db, current)
     prior_id = stage(db, prior)
