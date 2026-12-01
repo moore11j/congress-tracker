@@ -108,13 +108,14 @@ def test_changed_column_date_and_wrong_issuer_stay_held():
 def test_legacy_alignment_hold_retries_once_and_other_receipts_stay_stable():
     from app.services import sec_financial_discovery_reader as reader
     from app.services.sec_statement_font_context import POLICY as font_policy
+    from app.services.sec_named_interim_sections import POLICY as named_policy
     from test_sec_financial_discovery_reader import inspect
     from test_sec_financial_discovery import complete,NOW
     receipt=inspect()['receipt']
     cover=next(r for r in complete()[0]['state']['receipts'].values() if r['candidate']==receipt['candidate'])
     assert reader.validate_receipt(receipt,cover,now=NOW)==receipt
     held=deepcopy(receipt)
-    held.update(status='held',kind=None,current_period=None,statement_font_policy=font_policy,
+    held.update(status='held',kind=None,current_period=None,statement_font_policy=font_policy,named_interim_section_policy=named_policy,
                 holds=[dict(accession=receipt['candidate']['accession'],reason='table_current_statement_alignment')])
     assert reader.validate_receipt(held,cover,now=NOW) is None
     held['period_wording_policy']=tables.PERIOD_WORDING_POLICY

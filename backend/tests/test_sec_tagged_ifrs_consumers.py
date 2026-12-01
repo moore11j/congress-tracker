@@ -30,8 +30,9 @@ def test_exact_discovery_qualification_requires_complete_original_and_stays_unpu
     from app.services.sec_statement_sections import POLICY as section
     from app.services.sec_statement_layout import POLICY as layout,CAPTION_ROWS_POLICY
     from app.services.sec_statement_font_context import POLICY as font
+    from app.services.sec_named_interim_sections import POLICY as named
     old.update(statement_section_policy=section,statement_layout_policy=layout,
-        statement_caption_rows_policy=CAPTION_ROWS_POLICY,statement_font_policy=font)
+        statement_caption_rows_policy=CAPTION_ROWS_POLICY,statement_font_policy=font,named_interim_section_policy=named)
     assert reader.validate_receipt(old,observed,now=NOW) is None
     from app.services.sec_tagged_ifrs_currency import POLICY
     old['tagged_currency_policy']=POLICY
