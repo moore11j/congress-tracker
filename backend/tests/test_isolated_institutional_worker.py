@@ -69,11 +69,13 @@ def test_existing_publisher_is_first_visits_only_and_connection_limits_are_expli
 
 def test_admission_or_failed_child_requires_reconciliation(tmp_path):
     result = tmp_path / 'result.txt'
-    result.write_text(json.dumps({'status': 'skipped', 'reason': 'source_collection_active'}))
-    with pytest.raises(ValueError): worker.result_from_output(result, 0)
-    result.write_text(json.dumps({'status': 'partial', 'processed': 20, 'feed_events': 0, 'email_deliveries': 0}))
+    result.write_text(json.dumps({'status': 'skipped', 'reason': 'source_collection_active'}, indent=2))
+    assert worker.result_from_output(result, 0) == {'status': 'skipped', 'reason': 'source_collection_active'}
+    result.write_text('Starting publication\n' + json.dumps({'status': 'partial', 'processed': 20, 'feed_events': 0, 'email_deliveries': 0}, indent=2) + '\nFinished\n')
     assert worker.result_from_output(result, 1)['processed'] == 20
     with pytest.raises(ValueError): worker.result_from_output(result, -15)
+    result.write_text(result.read_text() + json.dumps({'status': 'ok', 'processed': 3}))
+    with pytest.raises(ValueError, match='unambiguous'): worker.result_from_output(result, 0)
 
 
 def test_owned_child_is_terminated_and_reaped(monkeypatch):

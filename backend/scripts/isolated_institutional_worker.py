@@ -119,8 +119,29 @@ def monitor(child, *, deadline, stop_requested, heartbeat, probe=health,
 def result_from_output(path, exit_code):
     if exit_code not in (0, 1) or path.stat().st_size > 1_000_000:
         raise ValueError('Publisher failed; inspect before another batch')
-    lines = path.read_text().splitlines()
-    result = json.loads(lines[-1]) if lines else {}
+    output = path.read_text()
+    decoder = json.JSONDecoder()
+    receipts = []
+    # The existing publisher emits indented JSON, sometimes alongside logging.
+    # Parse whole objects, never just the closing line of a pretty receipt.
+    offset = 0
+    while offset < len(output):
+        start = output.find('{', offset)
+        if start < 0:
+            break
+        try:
+            value, length = decoder.raw_decode(output[start:])
+        except json.JSONDecodeError:
+            offset = start + 1
+            continue
+        offset = start + length
+        if isinstance(value, dict) and 'status' in value:
+            receipts.append(value)
+    if len(receipts) != 1:
+        raise ValueError('Expected one unambiguous publisher receipt')
+    result = receipts[0]
+    if result.get('status') == 'skipped':
+        return {'status': 'skipped', 'reason': str(result.get('reason', 'unspecified'))[:100]}
     if result.get('status') not in ('ok', 'partial') or not isinstance(result.get('processed'), int):
         # Admission holds are terminal for this window, not a busy retry loop.
         raise ValueError('Publisher did not produce a completed batch receipt')
@@ -230,6 +251,9 @@ def main(argv=None):
                         state.update(status=hold, exit_code=child.returncode)
                         break
                     result = result_from_output(output, child.returncode)
+                    if result['status'] == 'skipped':
+                        state.update(status='admission_hold', admission=result)
+                        break
                     state['batches'].append(dict(batch=number, **result))
                     state.update(status='between_batches', child_pid=None)
                     journal.save(state)
