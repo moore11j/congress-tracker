@@ -177,6 +177,91 @@ def limits():
     resource.setrlimit(resource.RLIMIT_CPU, (600, 610))
 
 
+def prepare_once():
+    """Prepare new/changed originals under the existing bounded chunk contract.
+
+    The supervisor's PostgreSQL singleton replaces the API's local queue
+    ownership; the shared collector and preparation locks remain mandatory.
+    """
+    import resource
+    from app.background_job_guard import check_background_job_guard
+    from app.db import SessionLocal
+    from app.jobs.collect_direct_feeds import collector_lock
+    from app.jobs.prepare_direct_13f_peers import (
+        prepare_chunks, _stop_for_work_budget, PreparationMemoryHold,
+    )
+    guard = check_background_job_guard('direct-13f-peer-preparation')
+    if not guard.proceed:
+        return {'status': 'skipped', 'reason': guard.reason}
+    started, cpu = time.monotonic(), time.process_time()
+    def checkpoint():
+        if time.monotonic() - started > 60 or time.process_time() - cpu > 45:
+            _stop_for_work_budget()
+        if not resource_ok(os.getpid()):
+            raise PreparationMemoryHold('memory_headroom')
+    signal.signal(signal.SIGALRM, _stop_for_work_budget)
+    signal.signal(signal.SIGXCPU, _stop_for_work_budget)
+    resource.setrlimit(resource.RLIMIT_CPU, (60, 65))
+    signal.alarm(70)
+    try:
+        with collector_lock(recover_orphaned=False) as acquired:
+            if not acquired:
+                return {'status': 'skipped', 'reason': 'source_collection_active'}
+            result = prepare_chunks(SessionLocal, checkpoint=checkpoint)
+        if result['status'] != 'sweep_complete':
+            return {'status': 'skipped', 'reason': 'preparation_' + result['status']}
+        return {'status': 'ok', 'processed': result['processed'],
+                'feed_events': 0, 'email_deliveries': 0}
+    finally:
+        signal.alarm(0)
+
+
+def run_child(cmd, *, deadline, stopped, journal, state):
+    """Supervise preparation and publication identically; always reap the child."""
+    if stopped() or time.monotonic() >= deadline:
+        state['status'] = 'window_stopped'
+        return None
+    child = None
+    try:
+        with tempfile.TemporaryDirectory(prefix='walnut-publisher-') as directory:
+            output = Path(directory) / 'result.txt'
+            with output.open('w') as stream:
+                child = subprocess.Popen(cmd, cwd='/app', env=child_environment(os.environ),
+                    stdout=stream, start_new_session=True, preexec_fn=limits)
+                state.update(status='running', child_pid=child.pid)
+                journal.save(state)
+                def heartbeat(sample):
+                    state['health'] = sample
+                    state['heartbeat'] = datetime.now(timezone.utc).isoformat()
+                    journal.save(state)
+                hold = monitor(child, deadline=deadline, stop_requested=stopped, heartbeat=heartbeat)
+                terminate(child)
+            if hold:
+                state.update(status=hold, exit_code=child.returncode)
+                return None
+            result = result_from_output(output, child.returncode)
+            if result['status'] == 'skipped':
+                state.update(status='admission_hold', admission=result)
+                return None
+            return result
+    finally:
+        if child is not None:
+            terminate(child)
+
+
+def run_prepared_batch(limit, *, deadline, stopped, journal, state):
+    state.update(status='launching', phase='preparation')
+    journal.save(state)
+    prepared = run_child([sys.executable, str(Path(__file__).resolve()), '--prepare-child'],
+        deadline=deadline, stopped=stopped, journal=journal, state=state)
+    if prepared is None:
+        return None
+    state.update(status='launching', phase='publication', preparation=prepared)
+    journal.save(state)
+    result = run_child(command(limit), deadline=deadline, stopped=stopped, journal=journal, state=state)
+    return dict(prepared=prepared['processed'], **result) if result is not None else None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-id', required=True)
@@ -216,7 +301,6 @@ def main(argv=None):
     signal.signal(signal.SIGINT, request_stop)
     state = dict(status='claimed', run_id=args.run_id, machine=os.environ['FLY_MACHINE_ID'],
                  deadline=args.deadline, batches=[], provider_requests=0, customer_sends=0)
-    child = None
     with psycopg.connect(url, autocommit=True, connect_timeout=5,
                          application_name='walnut:isolated-publication-supervisor',
                          options='-c statement_timeout=5000 -c lock_timeout=2000') as db:
@@ -232,36 +316,17 @@ def main(argv=None):
                 if not sample['healthy']:
                     state['status'] = 'public_latency_hold'
                     break
-                state.update(status='launching', batch=number)
-                journal.save(state)  # An uncertain launch is never replayed automatically.
-                with tempfile.TemporaryDirectory(prefix='walnut-publisher-') as directory:
-                    output = Path(directory) / 'result.txt'
-                    with output.open('w') as stream:
-                        child = subprocess.Popen(command(args.limit), cwd='/app',
-                            env=child_environment(os.environ), stdout=stream,
-                            start_new_session=True, preexec_fn=limits)
-                        state.update(status='running', child_pid=child.pid)
-                        journal.save(state)
-                        def heartbeat(sample):
-                            state['health'] = sample
-                            state['heartbeat'] = datetime.now(timezone.utc).isoformat()
-                            journal.save(state)
-                        hold = monitor(child, deadline=deadline, stop_requested=lambda: stopped,
-                                       heartbeat=heartbeat)
-                        terminate(child)
-                    if hold:
-                        state.update(status=hold, exit_code=child.returncode)
-                        break
-                    result = result_from_output(output, child.returncode)
-                    if result['status'] == 'skipped':
-                        state.update(status='admission_hold', admission=result)
-                        break
-                    state['batches'].append(dict(batch=number, **result))
-                    state.update(status='between_batches', child_pid=None)
-                    journal.save(state)
-                    if result['processed'] == 0:
-                        state['status'] = 'untouched_backlog_complete'
-                        break
+                state['batch'] = number
+                result = run_prepared_batch(args.limit, deadline=deadline,
+                    stopped=lambda: stopped, journal=journal, state=state)
+                if result is None:
+                    break
+                state['batches'].append(dict(batch=number, **result))
+                state.update(status='between_batches', child_pid=None)
+                journal.save(state)
+                if result['processed'] == 0:
+                    state['status'] = 'untouched_backlog_complete'
+                    break
                 # Yield database capacity and allow operator cancellation between batches.
                 for _ in range(30):
                     if stopped or time.monotonic() >= deadline:
@@ -273,8 +338,6 @@ def main(argv=None):
             state.update(status='held', error=type(exc).__name__)
             raise
         finally:
-            if child is not None:
-                terminate(child)
             state['finished_at'] = datetime.now(timezone.utc).isoformat()
             journal.save(state)
             print(json.dumps(state), flush=True)
@@ -282,4 +345,8 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--prepare-child']:
+        sys.path.insert(0, '/app')
+        print(json.dumps(prepare_once()), flush=True)
+    else:
+        main()
