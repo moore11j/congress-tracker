@@ -1,0 +1,259 @@
+"""One bounded, independently hosted publication window; no scheduler or API.
+
+Uses the unchanged publisher and its durable per-filing transactions. Run IDs
+are single use: an interrupted launch is reconciled, never automatically retried.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+API_MACHINE = '8d1099c53ed378'
+LOCK_KEY = 84193690
+HEALTH_URLS = (
+    'https://congress-tracker-api.fly.dev/api/events?limit=25&recent_days=30',
+    'https://congress-tracker-api.fly.dev/api/tickers/NBIS/context-bundle?side=all&limit=3',
+)
+MAX_RSS_KIB = 750 * 1024
+MIN_AVAILABLE_KIB = 750 * 1024
+
+
+def health(opener=urllib.request.urlopen, clock=time.monotonic):
+    observations = []
+    for url in HEALTH_URLS:
+        started = clock()
+        try:
+            with opener(url, timeout=5) as response:
+                # Measure completed responses, but bound memory and input size.
+                raw = response.read(2_000_001)
+                ok = response.status == 200 and len(raw) <= 2_000_000
+        except Exception:
+            ok = False
+        seconds = clock() - started
+        observations.append({'ok': ok and seconds < 5, 'seconds': round(seconds, 3)})
+    return {'healthy': all(row['ok'] for row in observations), 'responses': observations}
+
+
+def resource_ok(pid, root=Path('/proc')):
+    def values(path):
+        return {line.split(':', 1)[0]: int(line.split()[1])
+                for line in path.read_text().splitlines()
+                if line.startswith(('VmRSS:', 'MemAvailable:'))}
+    try:
+        rss = values(root / str(pid) / 'status')['VmRSS']
+        available = values(root / 'meminfo')['MemAvailable']
+        return rss <= MAX_RSS_KIB and available >= MIN_AVAILABLE_KIB
+    except (OSError, KeyError, ValueError):
+        return False
+
+
+def child_environment(environment):
+    result = dict(environment)
+    result.update(FMP_PROVIDER_DISABLED='1', DIRECT_13F_PUBLICATION_ENABLED='true',
+                  DIRECT_13F_PREPARED_PEERS_ENABLED='true',
+                  COMBINED_SCHEDULER_ENABLED='false', FLY_PROCESS_GROUP='cron',
+                  DB_POOL_SIZE='1', DB_MAX_OVERFLOW='0', DB_POOL_TIMEOUT='3',
+                  CRON_DB_POOL_SIZE='1', CRON_DB_MAX_OVERFLOW='0', CRON_DB_POOL_TIMEOUT='3',
+                  BACKGROUND_DB_PRESSURE_GUARD_ENABLED='true',
+                  BACKGROUND_DB_PRESSURE_GUARD_FAIL_CLOSED='true',
+                  BACKGROUND_DB_ACTIVE_CONNECTION_LIMIT='16', BACKGROUND_DB_TOTAL_CONNECTION_LIMIT='32',
+                  PGOPTIONS='-c statement_timeout=15000 -c lock_timeout=2000 -c idle_in_transaction_session_timeout=180000')
+    return result
+
+
+def command(limit):
+    if not 1 <= limit <= 100:
+        raise ValueError('Batch outside reviewed bound')
+    return [sys.executable, '-m', 'app.jobs.publish_direct_13fs', '--limit', str(limit),
+            '--identifier-manifest', '/app/config/sec_13f_identifiers.json',
+            '--staged-identifiers', '--staged-references']
+
+
+def terminate(child):
+    if child.poll() is None:
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            child.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=5)
+
+
+def monitor(child, *, deadline, stop_requested, heartbeat, probe=health,
+            resources=resource_ok, clock=time.monotonic, sleep=time.sleep):
+    started = clock()
+    next_probe = started
+    while child.poll() is None:
+        now = clock()
+        if stop_requested():
+            return 'operator_stop'
+        if now >= deadline:
+            return 'window_expired'
+        if now - started >= 1200:
+            return 'batch_timeout'
+        if now >= next_probe:
+            if not resources(child.pid):
+                return 'resource_hold'
+            sample = probe()
+            heartbeat(sample)
+            if not sample['healthy']:
+                return 'public_latency_hold'
+            next_probe = clock() + 15
+        sleep(1)
+    return None
+
+
+def result_from_output(path, exit_code):
+    if exit_code not in (0, 1) or path.stat().st_size > 1_000_000:
+        raise ValueError('Publisher failed; inspect before another batch')
+    lines = path.read_text().splitlines()
+    result = json.loads(lines[-1]) if lines else {}
+    if result.get('status') not in ('ok', 'partial') or not isinstance(result.get('processed'), int):
+        # Admission holds are terminal for this window, not a busy retry loop.
+        raise ValueError('Publisher did not produce a completed batch receipt')
+    return {key: result[key] for key in ('status', 'processed', 'feed_events', 'email_deliveries')}
+
+
+class Journal:
+    def __init__(self, db, run_id):
+        self.db = db
+        self.kind = 'institutional_isolated_window_v1:' + run_id
+
+    def claim(self, state):
+        if not self.db.execute('SELECT pg_try_advisory_lock(%s)', (LOCK_KEY,)).fetchone()[0]:
+            raise RuntimeError('Another isolated worker owns publication')
+        row = self.db.execute('''INSERT INTO insights_snapshots
+            (kind,payload_json,source,fetched_at,updated_at) VALUES (%s,%s,'sec_edgar',now(),now())
+            ON CONFLICT (kind) DO NOTHING RETURNING kind''',
+            (self.kind, json.dumps(state))).fetchone()
+        if row is None:
+            raise RuntimeError('Run ID already exists; reconcile without relaunch')
+
+    def save(self, state):
+        if self.db.execute('''UPDATE insights_snapshots SET payload_json=%s,
+                fetched_at=now(),updated_at=now() WHERE kind=%s''',
+                (json.dumps(state), self.kind)).rowcount != 1:
+            raise RuntimeError('Window receipt disappeared')
+
+
+def limits():
+    import resource
+    resource.setrlimit(resource.RLIMIT_CPU, (600, 610))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run-id', required=True)
+    parser.add_argument('--deadline', required=True)
+    parser.add_argument('--expected-parser', required=True)
+    parser.add_argument('--max-batches', type=int, default=197)
+    parser.add_argument('--limit', type=int, default=100)
+    args = parser.parse_args(argv)
+    if not re.fullmatch(r'[a-z0-9-]{1,80}', args.run_id):
+        parser.error('Invalid run identity')
+    if not 1 <= args.max_batches <= 197:
+        parser.error('Batch count exceeds reviewed window')
+    command(args.limit)
+    remaining = (datetime.fromisoformat(args.deadline) - datetime.now(timezone.utc)).total_seconds()
+    if not 0 < remaining <= 8 * 3600:
+        parser.error('Supply a future deadline within eight hours')
+    if os.getenv('FLY_MACHINE_ID', '') in ('', API_MACHINE):
+        raise RuntimeError('Requires a separate Fly machine')
+    if os.getenv('FMP_PROVIDER_DISABLED') != '1':
+        raise RuntimeError('FMP must remain disabled')
+    if os.getenv('COMBINED_SCHEDULER_ENABLED', '').lower() == 'true':
+        raise RuntimeError('Worker must not run the combined scheduler')
+    # Parent only imports application code to qualify the exact installed parser.
+    os.environ.update(child_environment(os.environ))
+    sys.path.insert(0, '/app')
+    from app.services.direct_13f_preparation import parser_version
+    if parser_version() != args.expected_parser:
+        raise RuntimeError('Prepared parser changed')
+    import psycopg
+    url = os.environ['DATABASE_URL'].replace('postgresql+psycopg://', 'postgresql://', 1)
+    deadline = time.monotonic() + remaining
+    stopped = False
+    def request_stop(*_):
+        nonlocal stopped
+        stopped = True
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+    state = dict(status='claimed', run_id=args.run_id, machine=os.environ['FLY_MACHINE_ID'],
+                 deadline=args.deadline, batches=[], provider_requests=0, customer_sends=0)
+    child = None
+    with psycopg.connect(url, autocommit=True, connect_timeout=5,
+                         application_name='walnut:isolated-publication-supervisor',
+                         options='-c statement_timeout=5000 -c lock_timeout=2000') as db:
+        journal = Journal(db, args.run_id)
+        journal.claim(state)
+        try:
+            for number in range(1, args.max_batches + 1):
+                if stopped or time.monotonic() >= deadline:
+                    state['status'] = 'window_stopped'
+                    break
+                sample = health()
+                state['health'] = sample
+                if not sample['healthy']:
+                    state['status'] = 'public_latency_hold'
+                    break
+                state.update(status='launching', batch=number)
+                journal.save(state)  # An uncertain launch is never replayed automatically.
+                with tempfile.TemporaryDirectory(prefix='walnut-publisher-') as directory:
+                    output = Path(directory) / 'result.txt'
+                    with output.open('w') as stream:
+                        child = subprocess.Popen(command(args.limit), cwd='/app',
+                            env=child_environment(os.environ), stdout=stream, stderr=stream,
+                            start_new_session=True, preexec_fn=limits)
+                        state.update(status='running', child_pid=child.pid)
+                        journal.save(state)
+                        def heartbeat(sample):
+                            state['health'] = sample
+                            state['heartbeat'] = datetime.now(timezone.utc).isoformat()
+                            journal.save(state)
+                        hold = monitor(child, deadline=deadline, stop_requested=lambda: stopped,
+                                       heartbeat=heartbeat)
+                        terminate(child)
+                    if hold:
+                        state.update(status=hold, exit_code=child.returncode)
+                        break
+                    result = result_from_output(output, child.returncode)
+                    state['batches'].append(dict(batch=number, **result))
+                    state.update(status='between_batches', child_pid=None)
+                    journal.save(state)
+                    if result['processed'] == 0:
+                        state['status'] = 'untouched_backlog_complete'
+                        break
+                # Yield database capacity and allow operator cancellation between batches.
+                for _ in range(30):
+                    if stopped or time.monotonic() >= deadline:
+                        break
+                    time.sleep(1)
+            else:
+                state['status'] = 'batch_cap_reached'
+        except BaseException as exc:
+            state.update(status='held', error=type(exc).__name__)
+            raise
+        finally:
+            if child is not None:
+                terminate(child)
+            state['finished_at'] = datetime.now(timezone.utc).isoformat()
+            journal.save(state)
+            print(json.dumps(state), flush=True)
+    # Machine restart policy must be "no"; exiting ends billable compute.
+
+
+if __name__ == '__main__':
+    main()
