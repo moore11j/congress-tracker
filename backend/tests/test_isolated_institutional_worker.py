@@ -57,7 +57,7 @@ def test_resource_hold_includes_memory_headroom_and_missing_process(tmp_path):
 def test_existing_publisher_is_first_visits_only_and_connection_limits_are_explicit():
     cmd = worker.command(100)
     assert '--include-waiting' not in cmd and '--retry-waiting' not in cmd
-    assert cmd[2] == 'app.jobs.publish_direct_13fs'
+    assert cmd[2:] == ['--publish-child', '100']
     env = worker.child_environment({'CRON_DB_POOL_SIZE': '9', 'FMP_PROVIDER_DISABLED': '0'})
     assert env['CRON_DB_POOL_SIZE'] == env['DB_POOL_SIZE'] == '1'
     assert env['CRON_DB_MAX_OVERFLOW'] == env['DB_MAX_OVERFLOW'] == '0'
@@ -112,6 +112,19 @@ def test_expired_window_cannot_launch_next_phase(monkeypatch):
     assert worker.run_child([], deadline=0, stopped=lambda: False,
         journal=None, state=state) is None
     assert state['status'] == 'window_stopped'
+
+
+def test_large_durable_reports_are_excluded_from_completion_output(tmp_path):
+    result = {'status': 'partial', 'processed': 20, 'feed_events': 0,
+              'email_deliveries': 0, 'results': [{'source_proof': 'x' * 10_383_373}]}
+    summary = worker.publication_summary(result)
+    assert len(json.dumps(summary)) < 150
+    assert result['results'][0]['source_proof']  # Existing detailed report untouched.
+    path = tmp_path / 'summary.json'
+    path.write_text(json.dumps(summary))
+    assert worker.result_from_output(path, 0) == summary
+    result['email_deliveries'] = 1
+    with pytest.raises(ValueError, match='must not send'): worker.publication_summary(result)
 
 
 def test_postgres_singleton_receipts_survive_disconnect_and_reject_duplicate_run():

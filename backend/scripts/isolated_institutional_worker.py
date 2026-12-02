@@ -74,9 +74,7 @@ def child_environment(environment):
 def command(limit):
     if not 1 <= limit <= 100:
         raise ValueError('Batch outside reviewed bound')
-    return [sys.executable, '-m', 'app.jobs.publish_direct_13fs', '--limit', str(limit),
-            '--identifier-manifest', '/app/config/sec_13f_identifiers.json',
-            '--staged-identifiers', '--staged-references']
+    return [sys.executable, str(Path(__file__).resolve()), '--publish-child', str(limit)]
 
 
 def terminate(child):
@@ -175,6 +173,44 @@ class Journal:
 def limits():
     import resource
     resource.setrlimit(resource.RLIMIT_CPU, (600, 610))
+
+
+def publication_summary(result):
+    """Detailed per-filing reports are already committed; do not print them."""
+    keys = ('status', 'processed', 'feed_events', 'email_deliveries')
+    if result.get('status') not in {'ok', 'partial'}:
+        raise ValueError('Unexpected publication result')
+    summary = {key: result[key] for key in keys}
+    if any(type(summary[key]) is not int or summary[key] < 0 for key in keys[1:]):
+        raise ValueError('Invalid publication counts')
+    if summary['email_deliveries'] != 0:
+        raise ValueError('Publication must not send messages')
+    return summary
+
+
+def publish_once(limit):
+    """Same selected-source publisher and locks as the existing CLI, small output."""
+    command(limit)  # Apply the same explicit limit bound before touching data.
+    from app.background_job_guard import check_background_job_guard
+    from app.db import SessionLocal
+    from app.jobs.collect_direct_feeds import collector_lock
+    from app.services.direct_13f_batch import publish_13f_batch
+    from app.services.direct_13f_identifiers import load_staged_identifiers
+    from app.services.feed_source_control import FeedSourceMismatch, FeedWriterBusy
+    guard = check_background_job_guard('direct-13f-publication')
+    if not guard.proceed:
+        return {'status': 'skipped', 'reason': guard.reason}
+    try:
+        with collector_lock(recover_orphaned=False) as acquired:
+            if not acquired:
+                return {'status': 'skipped', 'reason': 'source_collection_active'}
+            with SessionLocal() as db:
+                identifiers = load_staged_identifiers(db, '/app/config/sec_13f_identifiers.json')
+                return publication_summary(publish_13f_batch(db, identifier_documents=identifiers,
+                    limit=limit, retry_waiting=False, include_waiting=False,
+                    use_staged_references=True, use_prepared_peers=True))
+    except (FeedSourceMismatch, FeedWriterBusy) as exc:
+        return {'status': 'skipped', 'reason': type(exc).__name__}
 
 
 def prepare_once():
@@ -348,5 +384,8 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--prepare-child']:
         sys.path.insert(0, '/app')
         print(json.dumps(prepare_once()), flush=True)
+    elif len(sys.argv) == 3 and sys.argv[1] == '--publish-child':
+        sys.path.insert(0, '/app')
+        print(json.dumps(publish_once(int(sys.argv[2]))), flush=True)
     else:
         main()
