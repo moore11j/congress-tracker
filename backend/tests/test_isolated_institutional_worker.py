@@ -71,6 +71,8 @@ def test_admission_or_failed_child_requires_reconciliation(tmp_path):
     result = tmp_path / 'result.txt'
     result.write_text(json.dumps({'status': 'skipped', 'reason': 'source_collection_active'}, indent=2))
     assert worker.result_from_output(result, 0) == {'status': 'skipped', 'reason': 'source_collection_active'}
+    result.write_text(json.dumps({'job': 'direct-13f-publication', 'proceed': False, 'reason': 'db_active_connection_pressure'}))
+    assert worker.result_from_output(result, 0)['reason'] == 'db_active_connection_pressure'
     result.write_text('Starting publication\n' + json.dumps({'status': 'partial', 'processed': 20, 'feed_events': 0, 'email_deliveries': 0}, indent=2) + '\nFinished\n')
     assert worker.result_from_output(result, 1)['processed'] == 20
     with pytest.raises(ValueError): worker.result_from_output(result, -15)

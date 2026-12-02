@@ -122,8 +122,8 @@ def result_from_output(path, exit_code):
     output = path.read_text()
     decoder = json.JSONDecoder()
     receipts = []
-    # The existing publisher emits indented JSON, sometimes alongside logging.
-    # Parse whole objects, never just the closing line of a pretty receipt.
+    # Accept a complete JSON receipt alongside logging, including indentation.
+    # Never interpret a trailing log line as the receipt.
     offset = 0
     while offset < len(output):
         start = output.find('{', offset)
@@ -137,6 +137,8 @@ def result_from_output(path, exit_code):
         offset = start + length
         if isinstance(value, dict) and 'status' in value:
             receipts.append(value)
+        elif isinstance(value, dict) and value.get('job') == 'direct-13f-publication' and value.get('proceed') is False:
+            receipts.append({'status': 'skipped', 'reason': value.get('reason', 'database_pressure')})
     if len(receipts) != 1:
         raise ValueError('Expected one unambiguous publisher receipt')
     result = receipts[0]
@@ -236,7 +238,7 @@ def main(argv=None):
                     output = Path(directory) / 'result.txt'
                     with output.open('w') as stream:
                         child = subprocess.Popen(command(args.limit), cwd='/app',
-                            env=child_environment(os.environ), stdout=stream, stderr=stream,
+                            env=child_environment(os.environ), stdout=stream,
                             start_new_session=True, preexec_fn=limits)
                         state.update(status='running', child_pid=child.pid)
                         journal.save(state)
