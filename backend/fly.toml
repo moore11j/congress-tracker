@@ -24,6 +24,24 @@ processes = ["app"]
   release_command = "python -m app.jobs.migrate_direct_feed_schema"
 
 [env]
+
+  # Dedicated research-credit fulfillment; public purchases remain disabled.
+  WALNUT_CREDITS_LIVE_ENABLED = "1"
+  WALNUT_CREDITS_LIVE_CHECKOUT_ENABLED = "0"
+  WALNUT_CREDITS_SANDBOX_ENABLED = "0"
+  WALNUT_CREDITS_LIVE_ORIGIN = "https://app.walnutmarkets.com"
+  WALNUT_STRIPE_LIVE_ACCOUNT_ID = "acct_1TLRIcK3NDC6TIQp"
+  WALNUT_STRIPE_LIVE_CREDIT_PRODUCT_ID = "prod_VkymzvpBrhqYWv"
+  WALNUT_STRIPE_LIVE_CREDIT_PRICE_ID = "price_1UjSpJK3NDC6TIQpAxCVPul0"
+  WALNUT_STRIPE_LIVE_PREMIUM_PRODUCT_ID = "prod_UeoKoS9oQbpaqA"
+  WALNUT_STRIPE_LIVE_PREMIUM_MONTHLY_PRICE_ID = "price_1TqGiSK3NDC6TIQpng4WqGDk"
+  WALNUT_STRIPE_LIVE_PREMIUM_ANNUAL_PRICE_ID = "price_1TqGjUK3NDC6TIQp2oMtkI2i"
+  WALNUT_STRIPE_LIVE_PRO_PRODUCT_ID = "prod_UeoNTY2jkbQ5z9"
+  WALNUT_STRIPE_LIVE_PRO_MONTHLY_PRICE_ID = "price_1TqGKyK3NDC6TIQpU3B7tCi9"
+  WALNUT_STRIPE_LIVE_PRO_ANNUAL_PRICE_ID = "price_1TqGLTK3NDC6TIQpH5SXsgSm"
+  WALNUT_CREDITS_LIVE_USE_APP_DATABASE = "1"
+  WALNUT_CREDITS_LIVE_DATABASE_HOST = "congress-tracker-pg-production.internal"
+  WALNUT_CREDITS_LIVE_DATABASE_NAME = "congress_tracker_prod_20260506"
   # Sole scheduler owner; legacy cron is drained before this release.
   COMBINED_SCHEDULER_ENABLED = "true"
   COMBINED_SCHEDULER_MACHINE_ID = "8d1099c53ed378"
