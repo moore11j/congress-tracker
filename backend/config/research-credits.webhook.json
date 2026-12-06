@@ -1,0 +1,22 @@
+{
+  "url": "https://congress-tracker-api.fly.dev/api/research-credits/stripe-webhook",
+  "api_version": "2026-11-18.endive",
+  "connect": false,
+  "description": "Walnut 2.0 research credits; dedicated fulfillment endpoint",
+  "enabled_events": [
+    "checkout.session.completed",
+    "checkout.session.async_payment_succeeded",
+    "checkout.session.async_payment_failed",
+    "checkout.session.expired",
+    "invoice.paid",
+    "invoice.payment_failed",
+    "customer.subscription.created",
+    "customer.subscription.updated",
+    "customer.subscription.deleted",
+    "customer.subscription.paused",
+    "customer.subscription.resumed",
+    "charge.refunded",
+    "charge.dispute.created",
+    "radar.early_fraud_warning.created"
+  ]
+}

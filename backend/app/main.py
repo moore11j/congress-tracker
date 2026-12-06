@@ -15645,3 +15645,8 @@ app.include_router(research_evidence_router, prefix="/api")
 app.include_router(research_memory_router, prefix="/api")
 app.include_router(operational_intelligence_router, prefix="/api")
 app.include_router(accounts_router, prefix="/api")
+
+# Billing infrastructure only; no Walnut 2.0 UI or main-entry changes.
+if os.getenv("WALNUT_CREDITS_LIVE_ENABLED") == "1" or os.getenv("WALNUT_CREDITS_SANDBOX_ENABLED") == "1":
+    from app.routers.research_credits import router as research_credits_router
+    app.include_router(research_credits_router, prefix="/api")
