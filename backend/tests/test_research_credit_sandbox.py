@@ -304,6 +304,7 @@ def test_two_cent_checkout_quantity_and_grant_match_exact_amount(store, amount, 
     create_checkout(store, stripe, "u", "o", amount, "https://preview.example", "price_credit")
     posted = next(call[2] for call in stripe.calls if call[0] == "POST")
     assert posted["line_items[0][quantity]"] == quantity
+    assert posted["adaptive_pricing[enabled]"] == "false"
     assert process_event(store, stripe, EVENT, "price_credit")["status"] == "credited"
     assert store.balance("u")["available"] == quantity
     process_event(store, stripe, EVENT, "price_credit")

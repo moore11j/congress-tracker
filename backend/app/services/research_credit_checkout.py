@@ -22,7 +22,7 @@ def sandbox_configuration():
     key = os.getenv("WALNUT_STRIPE_SANDBOX_SECRET_KEY", "")
     origin = os.getenv("WALNUT_CREDITS_SANDBOX_ORIGIN", "").rstrip("/")
     parsed = urlparse(origin)
-    if not key.startswith(("sk_test_", "rk_test_")):
+    if not key.startswith(("sk_test_", "rk_test_", "rkcs_test_")):
         raise CreditError("A Stripe sandbox key is required")
     if (parsed.hostname in {"walnutmarkets.com", "www.walnutmarkets.com", "app.walnutmarkets.com"}
             or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path
@@ -38,7 +38,7 @@ def sandbox_configuration():
 class SandboxStripe:
     livemode = False
     def __init__(self, key):
-        if not key.startswith(("sk_test_", "rk_test_")):
+        if not key.startswith(("sk_test_", "rk_test_", "rkcs_test_")):
             raise CreditError("Live Stripe keys are prohibited in this adapter")
         self.key = key
 
@@ -116,6 +116,7 @@ def create_checkout(store: CreditStore, stripe, user_id, order_id, amount_cents,
     else:
         session = stripe.request("POST", "checkout/sessions", {
         "mode": "payment", "line_items[0][price]": price_id,
+        "adaptive_pricing[enabled]": "false",
         "integration_identifier": "walnut_credits_qhsmnrzt",
         "line_items[0][quantity]": quantity,
         "client_reference_id": user_id,

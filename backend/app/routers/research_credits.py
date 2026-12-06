@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user
 from app.db import get_db
-from app.models import UserAccount
+from app.models import UserAccount, AdminBillingOverrideAuditLog
 from app.rate_limit import RateLimitRule, rate_limiter
 from app.services.research_credits import CreditError, CreditStore, MONTHLY_ALLOWANCE, TASK_PRICES, orders
 from app.services.research_credit_subscriptions import grant_due, process_subscription_event
@@ -90,6 +90,24 @@ def balance(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=503, detail="Credit billing is not configured") from exc
     user = verified_user(db, request)
     grant_due(store, str(user.id))
+    from app.services.research_credit_allowances import enabled, grant_account_due
+    if enabled():
+        from app.entitlements import effective_user_tier
+        fields = ("id", "created_at", "email_verified_at", "deleted_at", "is_suspended",
+                  "manual_tier_override", "access_expires_at")
+        account = {key: getattr(user, key) for key in fields}
+        account["effective_tier"] = effective_user_tier(user)
+        rows = db.execute(select(AdminBillingOverrideAuditLog).where(
+            AdminBillingOverrideAuditLog.target_user_id == user.id).order_by(
+            AdminBillingOverrideAuditLog.id.desc())).scalars().all()
+        audits = [{key: getattr(row, key) for key in ("id", "target_user_id", "admin_user_id",
+            "stripe_sync_status", "requested_state_json")} for row in rows]
+        try:
+            grant_account_due(store, account, audits)
+        except CreditError:
+            # An unresolved allowance calendar must not hide purchased balances.
+            # The audit dry run/reconciler reports the hold before initialization.
+            pass
     return {**store.balance(str(user.id)), "sandbox": not is_live(stripe),
             "checkout_enabled": not is_live(stripe) or stripe.configuration.checkout_enabled,
             "allowances": MONTHLY_ALLOWANCE, "task_prices": TASK_PRICES}
@@ -118,6 +136,11 @@ def confirm(payload: ConfirmInput, request: Request, db: Session = Depends(get_d
     try:
         result = process_event(store, stripe, {"livemode": is_live(stripe), "type": "checkout.session.completed",
             "data": {"object": {"id": payload.session_id}}}, price)
+        if result.get("status") == "unpaid":
+            with store.engine.connect() as conn:
+                state = conn.execute(select(orders.c.state).where(orders.c.session_id == payload.session_id)).scalar_one()
+            if state in {"failed", "expired"}:
+                result = {"status": state}
         return {**result, "balance": store.balance(str(user.id)), "sandbox": not is_live(stripe)}
     except CreditError as exc:
         raise HTTPException(status_code=409, detail="Payment is not yet confirmed; your balance has not changed") from exc
