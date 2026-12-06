@@ -49,7 +49,6 @@ jobs:
           ref: 0c49a9b1646de5878f61004eaf5014f5e7570114
           path: baseline
           sparse-checkout: backend
-          persist-credentials: false
       - name: Compare existing account regressions with unchanged release base
         env:
           DATABASE_URL: sqlite://
