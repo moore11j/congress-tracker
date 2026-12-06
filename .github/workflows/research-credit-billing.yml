@@ -5,7 +5,7 @@ on:
       - 'backend/app/services/research_credit*.py'
       - 'backend/app/routers/research_credits.py'
       - 'backend/app/routers/accounts.py'
-      - 'backend/config/research-credits.*'
+      - 'backend/config/research-credit*.sql'
       - 'backend/scripts/*research_credit*'
       - 'backend/tests/test_research_credit*.py'
       - '.github/workflows/research-credit-billing.yml'
@@ -43,7 +43,7 @@ jobs:
           FMP_PROVIDER_DISABLED: '1'
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
           WALNUT_CREDIT_TEST_POSTGRES_URL: postgresql+psycopg://walnut_local:synthetic_ci_only@127.0.0.1:55432/institutional_preparation_test
-        run: python -m pytest tests/test_research_credit_sandbox.py tests/test_research_credit_subscriptions.py tests/test_research_credit_live.py tests/test_research_credit_key_probe.py tests/test_research_credit_postgres.py -q --tb=short
+        run: python -m pytest tests/test_research_credit_sandbox.py tests/test_research_credit_subscriptions.py tests/test_research_credit_live.py tests/test_research_credit_key_probe.py tests/test_research_credit_allowances.py tests/test_research_credit_payment_audit.py tests/test_research_credit_postgres.py -q --tb=short
       - uses: actions/checkout@v6
         with:
           ref: 0c49a9b1646de5878f61004eaf5014f5e7570114

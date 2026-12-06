@@ -68,6 +68,19 @@ coverage = Table("research_credit_subscription_coverage", metadata,
     Column("period_start", Integer, nullable=False),
     Column("period_end", Integer, nullable=False))
 
+allowances = Table("research_credit_allowances", metadata,
+    Column("source", String(180), primary_key=True),
+    Column("user_id", String(80), nullable=False, index=True),
+    Column("tier", String(20), nullable=False),
+    Column("kind", String(20), nullable=False),
+    Column("authority", String(180), nullable=False),
+    Column("period_start", Integer, nullable=False),
+    Column("period_end", Integer, nullable=False),
+    Column("credits", Integer, nullable=False),
+    Column("created_at", Integer, nullable=False),
+    CheckConstraint("credits >= 0 AND period_end > period_start"))
+
+
 MONTHLY_ALLOWANCE = {"free": 100, "premium": 2000, "pro": 4000}
 FREE_FIRST_MONTH = 250
 TASK_PRICES = {"answer": 25, "analysis": 100, "report": 400}

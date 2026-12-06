@@ -57,6 +57,11 @@ def _sync(conn, store, user_id, sub, event_created):
         conn.execute(update(subscriptions).where(subscriptions.c.subscription_id == sub["id"]).values(**data))
 
 
+def allocation_statuses():
+    from app.services.research_credit_allowances import enabled
+    return ("active", "canceled") if enabled() else ("active",)
+
+
 def _allocate(conn, store, user_id, now):
     wallet = conn.execute(select(wallets).where(wallets.c.user_id == user_id)).mappings().one()
     if wallet["billing_hold"]:
@@ -64,7 +69,7 @@ def _allocate(conn, store, user_id, now):
     rows = conn.execute(select(coverage).join(subscriptions,
         coverage.c.subscription_id == subscriptions.c.subscription_id).where(
         coverage.c.user_id == user_id, coverage.c.period_start <= now,
-        coverage.c.period_end > now, subscriptions.c.status == "active")).mappings().all()
+        coverage.c.period_end > now, subscriptions.c.status.in_(allocation_statuses()))).mappings().all()
     if len(rows) > 1:
         raise CreditError("Overlapping paid subscription coverage needs reconciliation")
     added = False
@@ -77,6 +82,11 @@ def _allocate(conn, store, user_id, now):
                     start, end = lower, upper
                     break
         source = f"paid:{row['subscription_id']}:{start}"
+        from app.services.research_credit_allowances import allocate, enabled
+        if enabled():
+            added = allocate(conn, store, user_id, source, row["tier"], start, end,
+                             "verified_invoice:"+row["invoice_id"], "paid", now)
+            continue
         added = store._grant(conn, user_id, source, MONTHLY_ALLOWANCE[row["tier"]], "monthly", end)
         if added:
             # Paid allowance replaces unused introductory/free credits, never top-ups.
@@ -98,7 +108,7 @@ def grant_due(store, user_id, *, now=None):
         rows = conn.execute(select(coverage).join(subscriptions,
             coverage.c.subscription_id == subscriptions.c.subscription_id).where(
             coverage.c.user_id == user_id, coverage.c.period_start <= now,
-            coverage.c.period_end > now, subscriptions.c.status == "active")).mappings().all()
+            coverage.c.period_end > now, subscriptions.c.status.in_(allocation_statuses()))).mappings().all()
         if not rows:
             return False
         if len(rows) == 1:
