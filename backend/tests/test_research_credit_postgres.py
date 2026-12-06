@@ -16,7 +16,11 @@ from test_research_credit_sandbox import (
     test_concurrent_clarifications_claim_only_one_slot,
 )
 from test_research_credit_subscriptions import test_concurrent_invoice_delivery_is_one_grant
-from test_research_credit_allowances import test_concurrent_complimentary_and_paid_never_duplicate
+from test_research_credit_allowances import (
+    test_concurrent_complimentary_and_paid_never_duplicate,
+    test_disabling_new_allowances_preserves_spent_credit_overlap_protection,
+    test_disabled_account_grants_still_hold_misaligned_existing_allowance,
+)
 from test_research_credit_live import test_live_async_failure_late_success_and_duplicates
 
 
