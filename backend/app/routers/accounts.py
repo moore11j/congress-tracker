@@ -5830,9 +5830,14 @@ def process_stripe_event(db: Session, event: dict[str, Any]) -> dict[str, Any]:
         synced_user: UserAccount | None = None
         logged_price_id: str | None = None
         if event_type == "checkout.session.completed":
-            _resolved_tier, _billing_interval, price_id, _mapping = _resolve_tier_interval_from_stripe_object(obj)
-            logged_price_id = price_id
-            synced_user = _link_checkout_session_for_pending_subscription(db, obj, stripe_price_id=price_id)
+            if (obj.get("mode") == "payment"
+                    and _extract_metadata(obj).get("walnut_catalog") == "walnut_research_v3"):
+                # Credit top-ups must never relink an existing subscription customer.
+                handled = False
+            else:
+                _resolved_tier, _billing_interval, price_id, _mapping = _resolve_tier_interval_from_stripe_object(obj)
+                logged_price_id = price_id
+                synced_user = _link_checkout_session_for_pending_subscription(db, obj, stripe_price_id=price_id)
         elif event_type in {"invoice.paid", "invoice.payment_succeeded", "invoice.payment.paid"}:
             snapshot = _persist_billing_snapshot(db, obj)
             subscription = _stripe_subscription_from_event_object(obj)
