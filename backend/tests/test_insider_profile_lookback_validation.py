@@ -198,3 +198,27 @@ def test_alpha_route_keeps_bounded_discrete_periods(api_db, days):
     status, body = asyncio.run(_call_app(f"/api/insiders/0000919484/alpha-summary?lookback_days={days}"))
     assert status == 400
     assert body["detail"] == "Invalid lookback_days. Allowed values: 7, 30, 90, 180, 365, 1095."
+
+
+@pytest.mark.parametrize('days,expected', [(7,[7001]), (30,[7001,7002])])
+def test_week_alpha_route_restricts_actual_events_without_source_fetch(api_db, monkeypatch, days, expected):
+    from datetime import timedelta
+    now = datetime.now(timezone.utc)
+    with api_db() as db:
+        for event_id, age in [(7001,3),(7002,15)]:
+            stamp=now-timedelta(days=age)
+            db.add(Event(id=event_id,event_type='insider_trade',ts=stamp,event_date=stamp,
+                symbol='TEST',source='sec_form4',trade_type='purchase',amount_min=1000,amount_max=1000,
+                payload_json=json.dumps({'symbol':'TEST','transaction_date':stamp.date().isoformat(),
+                    'reporting_cik':'0000919484','insider_name':'Synthetic Director'})))
+        db.commit()
+    matched=[]
+    def outcomes(db, events, *args):
+        matched.extend(e.id for e,payload in events)
+        return {},[]
+    monkeypatch.setattr(events_router,'_load_insider_trade_outcomes',outcomes)
+    monkeypatch.setattr(events_router,'get_eod_close_series',lambda **kwargs:{})
+    monkeypatch.setattr(events_router,'_transient_insider_trade_outcomes',lambda *a,**k:[])
+    status,body=asyncio.run(_call_app(f'/api/insiders/0000919484/alpha-summary?lookback_days={days}'))
+    assert status==200 and body['lookback_days']==days
+    assert sorted(matched)==expected
