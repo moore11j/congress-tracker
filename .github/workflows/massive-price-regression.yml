@@ -7,6 +7,10 @@ on:
       - "backend/app/services/quote_lookup.py"
       - "backend/app/services/chart_session_returns.py"
       - "backend/app/services/data_enrichment_queue.py"
+      - "frontend/components/insider/InsiderAnalyticsClient.tsx"
+      - "frontend/lib/serialRequestQueue.ts"
+      - "frontend/tests/serial-panel-requests.test.mjs"
+      - "frontend/tests/insider-panel-effects.test.mjs"
       - "backend/app/services/custom_alert_rules.py"
       - "backend/app/services/confirmation_monitoring.py"
       - "backend/app/services/email_intraday.py"
@@ -73,7 +77,7 @@ jobs:
       - working-directory: frontend
         run: npx tsc --noEmit --incremental false
       - working-directory: frontend
-        run: node --test tests/research-delayed-quotes.test.mjs tests/research-actions.test.mjs tests/research-market-prices.test.mjs tests/ticker-context-bundle.test.mjs tests/ticker-fetch-freshness.test.mjs
+        run: node --test tests/research-delayed-quotes.test.mjs tests/research-actions.test.mjs tests/research-market-prices.test.mjs tests/serial-panel-requests.test.mjs tests/insider-panel-effects.test.mjs tests/ticker-context-bundle.test.mjs tests/ticker-fetch-freshness.test.mjs
   postgres:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

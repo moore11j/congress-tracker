@@ -847,7 +847,12 @@ def _select_enrichment_jobs(
         ).label("type_position"),
     ).where(*filters, DataEnrichmentJob.next_run_at <= now - timedelta(minutes=30)).subquery()
     fair = db.execute(select(overdue).order_by(
-        overdue.c.type_position.asc(), overdue.c.next_run_at.asc(), overdue.c.id.asc(),
+        overdue.c.type_position.asc(),
+        # Serve one overdue customer-facing bundle early in each fair round.
+        # Keep the existing 20% fair share and one-per-type round, so metadata
+        # and other overdue sources still advance within the same batch cap.
+        case((overdue.c.job_type == "ticker_context_bundle", 0), else_=1),
+        overdue.c.next_run_at.asc(), overdue.c.id.asc(),
     ).limit(fair_slots)).mappings().all()
     # Interleave rather than append: a deadline or pressure yield must not
     # consistently discard all overdue work at the end of the batch.

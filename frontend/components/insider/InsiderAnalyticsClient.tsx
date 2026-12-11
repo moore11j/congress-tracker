@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { createSerialRequestQueue } from "@/lib/serialRequestQueue";
 import {
   getInsiderAlphaSummary,
   getInsiderSummary,
@@ -331,6 +332,8 @@ export function InsiderAnalyticsClient({
   initialAlphaSummary?: InsiderAlphaSummary;
   initialTrades?: InsiderTradesData;
 }) {
+  // Avoid competing panel reads against the API heavy-route admission slot.
+  const [runPanelRequest] = useState(createSerialRequestQueue);
   const [performanceLookback, setPerformanceLookback] = useState<PerformanceLookback>(DEFAULT_PERFORMANCE_LOOKBACK);
   const performanceLookbackDays = Number(performanceLookback);
   const [alphaSummary, setAlphaSummary] = useState<InsiderAlphaSummary>(() =>
@@ -360,10 +363,10 @@ export function InsiderAnalyticsClient({
     const controller = new AbortController();
     let cancelled = false;
     setLiveSummary(summary);
-    getInsiderSummary(reportingCik, lookbackDays, issuer, {
+    runPanelRequest(() => getInsiderSummary(reportingCik, lookbackDays, issuer, {
       signal: controller.signal,
       source: "InsiderAnalyticsSummaryClient",
-    })
+    }), controller.signal)
       .then((data) => {
         if (!cancelled) setLiveSummary(data);
       })
@@ -372,7 +375,7 @@ export function InsiderAnalyticsClient({
       cancelled = true;
       controller.abort();
     };
-  }, [issuer, lookbackDays, reportingCik, summary]);
+  }, [runPanelRequest, issuer, lookbackDays, reportingCik, summary]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -380,11 +383,11 @@ export function InsiderAnalyticsClient({
     setLoading(!initialTrades || initialTrades.lookback_days !== lookbackDays || initialTrades.page !== recentTradesPage);
     setTradesUnavailable(false);
 
-    getInsiderTrades(reportingCik, lookbackDays, RECENT_TRADES_PAGE_SIZE, issuer, {
+    runPanelRequest(() => getInsiderTrades(reportingCik, lookbackDays, RECENT_TRADES_PAGE_SIZE, issuer, {
       page: recentTradesPage,
       source: "InsiderTrades",
       signal: controller.signal,
-    })
+    }), controller.signal)
       .then((data) => {
         if (!cancelled) setTrades(data);
       })
@@ -399,7 +402,7 @@ export function InsiderAnalyticsClient({
       cancelled = true;
       controller.abort();
     };
-  }, [initialTrades, issuer, lookbackDays, recentTradesPage, reportingCik]);
+  }, [runPanelRequest, initialTrades, issuer, lookbackDays, recentTradesPage, reportingCik]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -407,12 +410,12 @@ export function InsiderAnalyticsClient({
     setPerformanceLoading(!initialAlphaSummary || initialAlphaSummary.lookback_days !== performanceLookbackDays);
     setAlphaUnavailable(false);
 
-    getInsiderAlphaSummary(reportingCik, {
+    runPanelRequest(() => getInsiderAlphaSummary(reportingCik, {
       lookback_days: performanceLookbackDays,
       issuer,
       source: "InsiderAlphaSummary",
       signal: controller.signal,
-    })
+    }), controller.signal)
       .then((data) => {
         if (!cancelled) setAlphaSummary(data);
       })
@@ -427,16 +430,16 @@ export function InsiderAnalyticsClient({
       cancelled = true;
       controller.abort();
     };
-  }, [initialAlphaSummary, issuer, performanceLookbackDays, reportingCik]);
+  }, [runPanelRequest, initialAlphaSummary, issuer, performanceLookbackDays, reportingCik]);
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
-    getInsiderTrades(reportingCik, ACTIVITY_TREND_LOOKBACK_DAYS, TREND_TRADES_LIMIT, issuer, {
+    runPanelRequest(() => getInsiderTrades(reportingCik, ACTIVITY_TREND_LOOKBACK_DAYS, TREND_TRADES_LIMIT, issuer, {
       page: 0,
       source: "InsiderActivityTrend",
       signal: controller.signal,
-    })
+    }), controller.signal)
       .then((data) => {
         if (!cancelled) setTrendTrades(data);
       })
@@ -446,19 +449,19 @@ export function InsiderAnalyticsClient({
       cancelled = true;
       controller.abort();
     };
-  }, [issuer, reportingCik]);
+  }, [runPanelRequest, issuer, reportingCik]);
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
     setStockChartLoading(true);
     setStockChartUnavailable(false);
-    getInsiderStockChart(reportingCik, {
+    runPanelRequest(() => getInsiderStockChart(reportingCik, {
       lookback_days: ACTIVITY_TREND_LOOKBACK_DAYS,
       symbol: stockSymbol,
       source: "InsiderStockChart",
       signal: controller.signal,
-    })
+    }), controller.signal)
       .then((data) => {
         if (!cancelled) setStockChart(data);
       })
@@ -472,7 +475,7 @@ export function InsiderAnalyticsClient({
       cancelled = true;
       controller.abort();
     };
-  }, [reportingCik, stockSymbol]);
+  }, [runPanelRequest, reportingCik, stockSymbol]);
 
   const recentTradesLimit = typeof trades.limit === "number" && trades.limit > 0 ? trades.limit : RECENT_TRADES_PAGE_SIZE;
   const recentTradesPageValue = typeof trades.page === "number" && trades.page >= 0 ? trades.page : recentTradesPage;
