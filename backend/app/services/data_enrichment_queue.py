@@ -518,7 +518,10 @@ def _recently_viewed_ticker_symbols(db: Session, *, limit: int) -> list[str]:
             | (PageViewEvent.path.like("/ticker/%"))
         )
         .where(PageViewEvent.created_at >= datetime.now(timezone.utc) - timedelta(days=7))
-        .order_by(PageViewEvent.created_at.desc())
+        .order_by(
+            case(((PageViewEvent.user_id.is_not(None)) & (PageViewEvent.is_authenticated.is_(True)), 0), else_=1),
+            PageViewEvent.created_at.desc(),
+        )
         .limit(max(1, limit * 4))
     ).all()
     symbols: list[str] = []
@@ -633,9 +636,16 @@ def enqueue_priority_ticker_prewarm_jobs(
     ]
     symbols: list[str] = []
     seen: set[str] = set()
+    # Share the existing bounded selection between recent demand and watched
+    # companies. A full recent-view list must not permanently exclude watchlists.
+    demand_sources = []
+    for index in range(max(len(recently_viewed_symbols), len(watchlist_symbols))):
+        if index < len(recently_viewed_symbols):
+            demand_sources.append((recently_viewed_symbols[index], "recently_viewed"))
+        if index < len(watchlist_symbols):
+            demand_sources.append((watchlist_symbols[index], "watchlist"))
     ordered_sources = [
-        *[(raw, "recently_viewed") for raw in recently_viewed_symbols],
-        *[(raw, "watchlist") for raw in watchlist_symbols],
+        *demand_sources,
         *[(raw, "active_events") for raw in active_event_symbols],
         *[(raw, "popular") for raw in popular_symbols],
         *[(raw, "landing") for raw in landing_symbols],
