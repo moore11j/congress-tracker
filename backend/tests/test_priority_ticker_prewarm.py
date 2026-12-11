@@ -95,7 +95,7 @@ def test_priority_ticker_prewarm_skips_placeholder_symbols_before_selection(monk
         assert "SYMBOL" not in result["symbols"]
         assert result["symbols"] == ["BMNR", "MSTR", "NBIS"]
         assert all(job.get("symbol") not in {"[SYMBOL]", "UNKNOWN", "SYMBOL"} for job in captured)
-        assert result["attempted"] == result["symbol_count"] * 10
+        assert result["attempted"] == result["symbol_count"] * 11
         assert "prewarm_ticker_invalid_symbol_skipped source=watchlist symbol=[SYMBOL]" in caplog.text
         assert "prewarm_ticker_invalid_symbol_skipped source=recently_viewed symbol=[SYMBOL]" not in caplog.text
         assert "prewarm_ticker_invalid_symbol_skipped source=popular symbol=UNKNOWN" not in caplog.text
@@ -241,10 +241,56 @@ def test_priority_ticker_prewarm_reports_enqueue_skip_reasons(monkeypatch):
 
         result = enqueue_priority_ticker_prewarm_jobs(db, symbol_limit=1, popular_limit=1)
 
-        assert result["attempted"] == 10
+        assert result["attempted"] == 11
+        assert result["attempted_by_type"]["ticker_context_bundle"] == 1
         assert result["enqueued"] == 0
-        assert result["skipped_existing_pending"] == 10
-        assert result["skip_reasons"] == {"skipped_existing_pending": 10}
+        assert result["skipped_existing_pending"] == 11
+        assert result["skip_reasons"] == {"skipped_existing_pending": 11}
         assert result["skip_reasons_by_type"]["price_series"]["skipped_existing_pending"] == 2
     finally:
         db.close()
+
+
+def test_authenticated_recent_demand_survives_anonymous_view_flood():
+    db=_db();now=datetime.now(timezone.utc)
+    try:
+        db.add(PageViewEvent(user_id=42,is_authenticated=True,path='/ticker/NBIS',normalized_path='/ticker/[symbol]',route_group='ticker',created_at=now-timedelta(hours=1)))
+        for i in range(30):
+            db.add(PageViewEvent(user_id=None,is_authenticated=False,path='/ticker/AAPL',normalized_path='/ticker/[symbol]',route_group='ticker',created_at=now-timedelta(seconds=i)))
+        # An authenticated flag without an account does not gain priority.
+        db.add(PageViewEvent(user_id=None,is_authenticated=True,path='/ticker/MSFT',normalized_path='/ticker/[symbol]',route_group='ticker',created_at=now))
+        db.commit()
+        assert queue_module._recently_viewed_ticker_symbols(db,limit=1)==['NBIS']
+    finally:db.close()
+
+
+def test_full_recent_demand_does_not_starve_watched_companies_or_expand_budget(monkeypatch):
+    db=_db();captured=[]
+    try:
+        watch=Watchlist(name='Synthetic watchlist',owner_user_id=42);db.add(watch);db.flush()
+        for symbol in ['JPM','KO','V']:
+            security=Security(symbol=symbol,name=symbol,asset_class='stock');db.add(security);db.flush()
+            db.add(WatchlistItem(watchlist_id=watch.id,security_id=security.id))
+        db.commit()
+        monkeypatch.setattr(queue_module,'_recently_viewed_ticker_symbols',lambda *a,**k:['AAPL','MSFT','NVDA','TSLA'])
+        monkeypatch.setattr(queue_module,'_active_event_symbols',lambda *a,**k:[])
+        monkeypatch.setattr(queue_module,'enqueue_data_enrichment_job',lambda **kw:captured.append(kw) or True)
+        result=enqueue_priority_ticker_prewarm_jobs(db,symbol_limit=4,per_user_limit=2,mode='core')
+        assert result['symbols']==['AAPL','JPM','MSFT','KO']
+        assert set(x['symbol'] for x in captured)==set(result['symbols'])
+        assert result['symbol_count']==4 and result['watchlist_symbol_count']==2
+        assert all(x['max_attempts']==3 for x in captured)
+    finally:db.close()
+
+
+def test_duplicate_watched_and_viewed_symbol_keeps_remaining_capacity(monkeypatch):
+    db=_db()
+    try:
+        security=Security(symbol='AAPL',name='Synthetic',asset_class='stock');watch=Watchlist(name='Core',owner_user_id=42)
+        db.add_all([security,watch]);db.flush();db.add(WatchlistItem(watchlist_id=watch.id,security_id=security.id));db.commit()
+        monkeypatch.setattr(queue_module,'_recently_viewed_ticker_symbols',lambda *a,**k:['AAPL','MSFT'])
+        monkeypatch.setattr(queue_module,'_active_event_symbols',lambda *a,**k:['NVDA'])
+        monkeypatch.setattr(queue_module,'enqueue_data_enrichment_job',lambda **kw:True)
+        result=enqueue_priority_ticker_prewarm_jobs(db,symbol_limit=3,mode='core')
+        assert result['symbols']==['AAPL','MSFT','NVDA']
+    finally:db.close()
