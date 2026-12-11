@@ -518,7 +518,10 @@ def _recently_viewed_ticker_symbols(db: Session, *, limit: int) -> list[str]:
             | (PageViewEvent.path.like("/ticker/%"))
         )
         .where(PageViewEvent.created_at >= datetime.now(timezone.utc) - timedelta(days=7))
-        .order_by(PageViewEvent.created_at.desc())
+        .order_by(
+            case(((PageViewEvent.user_id.is_not(None)) & (PageViewEvent.is_authenticated.is_(True)), 0), else_=1),
+            PageViewEvent.created_at.desc(),
+        )
         .limit(max(1, limit * 4))
     ).all()
     symbols: list[str] = []
@@ -633,9 +636,16 @@ def enqueue_priority_ticker_prewarm_jobs(
     ]
     symbols: list[str] = []
     seen: set[str] = set()
+    # Share the existing bounded selection between recent demand and watched
+    # companies. A full recent-view list must not permanently exclude watchlists.
+    demand_sources = []
+    for index in range(max(len(recently_viewed_symbols), len(watchlist_symbols))):
+        if index < len(recently_viewed_symbols):
+            demand_sources.append((recently_viewed_symbols[index], "recently_viewed"))
+        if index < len(watchlist_symbols):
+            demand_sources.append((watchlist_symbols[index], "watchlist"))
     ordered_sources = [
-        *[(raw, "recently_viewed") for raw in recently_viewed_symbols],
-        *[(raw, "watchlist") for raw in watchlist_symbols],
+        *demand_sources,
         *[(raw, "active_events") for raw in active_event_symbols],
         *[(raw, "popular") for raw in popular_symbols],
         *[(raw, "landing") for raw in landing_symbols],
@@ -1037,6 +1047,42 @@ def process_data_enrichment_jobs(
     return {"processed": processed, "succeeded": succeeded, "failed": failed, "skipped": skipped}
 
 
+class TickerBundlePreparationError(RuntimeError):
+    reason_code = "ticker_bundle_not_prepared"
+    retryable = True
+
+
+def _require_prepared_ticker_bundle(db: Session, *, symbol: str, limit: int) -> None:
+    """A successful builder call is not proof that its output was persisted.
+
+    The builder deliberately rejects incomplete/stale-quote payloads and can
+    suppress cache-write errors for interactive readers. Background preparation
+    must observe a usable durable output before the queue records success.
+    """
+    from app.models import TickerContextBundleCache
+    from app.main import (_ticker_context_bundle_cache_key,
+                          _ticker_context_bundle_cache_payload_is_complete,
+                          CONFIRMATION_SIGNAL_WINDOW_DAYS)
+    key = _ticker_context_bundle_cache_key(normalize_symbol(symbol),
+        user_segment="canonical", side="all", limit=limit,
+        lookback_days=CONFIRMATION_SIGNAL_WINDOW_DAYS)
+    row = db.scalar(select(TickerContextBundleCache).where(
+        TickerContextBundleCache.cache_key == key).execution_options(populate_existing=True))
+    now = datetime.now(timezone.utc)
+    if row is None:
+        raise TickerBundlePreparationError("ticker_bundle_output_missing")
+    for timestamp in (row.stale_after, row.expires_at):
+        if timestamp is None or (timestamp.replace(tzinfo=timezone.utc)
+                if timestamp.tzinfo is None else timestamp) <= now:
+            raise TickerBundlePreparationError("ticker_bundle_output_stale")
+    try:
+        payload = json.loads(row.payload_json)
+    except (TypeError, ValueError):
+        raise TickerBundlePreparationError("ticker_bundle_output_invalid") from None
+    if not _ticker_context_bundle_cache_payload_is_complete(payload):
+        raise TickerBundlePreparationError("ticker_bundle_output_incomplete")
+
+
 def _process_one(db: Session, job: DataEnrichmentJob) -> None:
     if job.job_type == "quote":
         from app.services.quote_lookup import get_current_prices_meta_db
@@ -1184,6 +1230,8 @@ def _process_one(db: Session, job: DataEnrichmentJob) -> None:
             lookback_days=max(1, min(_payload_int(payload, "lookback_days", 365), 365)),
             db=db,
         )
+        _require_prepared_ticker_bundle(db, symbol=job.symbol or "",
+            limit=max(1, min(_payload_int(payload, "limit", 3), 3)))
         return
     if job.job_type == "cik_meta":
         from app.services.ticker_meta import get_cik_meta
