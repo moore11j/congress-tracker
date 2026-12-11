@@ -148,6 +148,13 @@ def test_refresh_retires_older_ticker_caches_after_preparing_overview():
         search_key = public_outcome_ledger_cache_key("snapshots", {"ticker": "TSM"})
         outcome_ledger_module.store_public_outcome_ledger_payload(db, search_key, {"items": []})
         outcome_ledger_module.store_public_outcome_ledger_payload(db, "unrelated-cache", {"keep": True})
+        # This case requires an older cache. Consecutive Windows clock reads
+        # can be identical; a concurrent same-timestamp row is intentionally kept.
+        from datetime import timedelta
+        from app.models import TickerContextBundleCache
+        older = db.get(TickerContextBundleCache, search_key)
+        older.generated_at -= timedelta(seconds=1)
+        db.commit()
         result = warm_public_outcome_ledger_cache(db)
         assert result["retired"] == 1
         assert cached_public_outcome_ledger_payload(db, search_key) is None

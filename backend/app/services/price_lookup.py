@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.clients.fmp import FMP_BASE_URL
 from app.clients.massive_stocks import MassiveStocksClient, MassiveStocksError, _number, selected as massive_stocks_selected
+from app.services.massive_session_dates import daily_session_date, NEW_DAILY_CONTRACT
 from app.models import PriceCache
 from app.request_priority import get_request_context
 from app.services.provider_usage import (
@@ -542,7 +543,7 @@ def _eod_ready_hour_et() -> int:
     return max(14, min(parsed, 23))
 
 
-def get_expected_latest_market_date(now_utc: datetime | None = None) -> date:
+def get_expected_latest_market_date(now_utc: datetime | None = None, *, provider: str | None = None) -> date:
     """Latest completed trading session expected to have EOD chart data."""
     try:
         market_tz = ZoneInfo(_MARKET_TIMEZONE)
@@ -553,7 +554,12 @@ def get_expected_latest_market_date(now_utc: datetime | None = None) -> date:
         current_utc = current_utc.replace(tzinfo=timezone.utc)
     local_now = current_utc.astimezone(market_tz)
     candidate = local_now.date()
-    if is_market_trading_day(candidate) and local_now.hour < _eod_ready_hour_et():
+    ready_minute = _eod_ready_hour_et() * 60
+    if (provider == 'massive' or (provider is None and massive_stocks_selected())) and candidate >= NEW_DAILY_CONTRACT:
+        # The day aggregate includes after-hours through20:00; allow the
+        # subscribed15-minute delay before treating it as a completed bar.
+        ready_minute = max(ready_minute, 20 * 60 + 15)
+    if is_market_trading_day(candidate) and local_now.hour * 60 + local_now.minute < ready_minute:
         candidate = previous_market_trading_day(candidate)
     while not is_market_trading_day(candidate):
         candidate = previous_market_trading_day(candidate)
@@ -591,6 +597,7 @@ def latest_price_history_row(db: Session, symbol: str) -> dict[str, Any]:
         row = db.execute(
             sqlalchemy_select(PriceCache.date, PriceCache.close, PriceCache.updated_at)
             .where(PriceCache.symbol == candidate_symbol)
+            .where(_valid_price_cache_date_clause())
             .order_by(PriceCache.date.desc())
             .limit(1)
         ).first()
@@ -964,11 +971,13 @@ def get_eod_close_with_meta(
 
     if massive_stocks_selected():
         cached = db.get(PriceCache, (normalized_symbol, normalized_date))
+        if normalized_date == '2026-12-06' and cached is not None and (cached.price_source or '').startswith('massive'):
+            cached = db.get(PriceCache, (normalized_symbol, '2026-12-04'))
         if (cached is not None and cached.close is not None and cached.close > 0
                 and (cached.price_source or '').startswith('massive')
                 and cached.adjustment_status == 'split_adjusted_price_return'):
             return {'close': float(cached.close), 'status': 'ok', 'error': None, 'symbol': normalized_symbol,
-                    'price_date': normalized_date, 'source': cached.price_source}
+                    'price_date': cached.date, 'source': cached.price_source}
         if _is_foreground_request_context():
             return {'close': None, 'status': 'page_fetch_blocked', 'error': 'page_fetch_blocked', 'symbol': normalized_symbol}
         start = (datetime.strptime(normalized_date, '%Y-%m-%d').date() - timedelta(days=_max_prior_fallback_days())).isoformat()
@@ -1168,6 +1177,7 @@ def get_eod_close_series(db: Session, symbol: str, start_date: str, end_date: st
     rows = db.execute(
         sqlalchemy_select(PriceCache.date, PriceCache.close)
         .where(PriceCache.symbol == normalized_symbol)
+        .where(_valid_price_cache_date_clause())
         .where(PriceCache.date >= start_key)
         .where(PriceCache.date <= end_key)
     ).all()
@@ -1193,6 +1203,7 @@ def get_eod_volume_series(db: Session, symbol: str, start_date: str, end_date: s
     rows = db.execute(
         sqlalchemy_select(PriceCache.date, PriceCache.volume, PriceCache.day_volume)
         .where(PriceCache.symbol == normalized_symbol)
+        .where(_valid_price_cache_date_clause())
         .where(PriceCache.date >= start_key)
         .where(PriceCache.date <= end_key)
     ).all()
@@ -1265,6 +1276,36 @@ def _fetch_provider_eod_payload(
     return payload
 
 
+def _valid_price_cache_date_clause(*, as_of: datetime | None = None):
+    """Exclude the incident row and respect the Massive cutoff for timed reads."""
+    from app.services.massive_session_dates import daily_bar_available_at
+
+    other_source = PriceCache.price_source.is_(None) | ~PriceCache.price_source.like('massive%')
+    valid_session = (PriceCache.date != '2026-12-06') | other_source
+    if as_of is None:
+        return valid_session
+    if as_of.tzinfo is None:
+        as_of = as_of.replace(tzinfo=timezone.utc)
+    local_day = as_of.astimezone(ZoneInfo(_MARKET_TIMEZONE)).date()
+    available_at = daily_bar_available_at(local_day, 'massive')
+    last_visible_day = local_day
+    if available_at is not None and as_of < available_at:
+        last_visible_day -= timedelta(days=1)
+    return valid_session & (
+        other_source
+        | (PriceCache.date < NEW_DAILY_CONTRACT.isoformat())
+        | (PriceCache.date <= last_visible_day.isoformat())
+    )
+
+
+def _massive_daily_date(timestamp, *, legacy_timezone="America/New_York"):
+    day = daily_session_date(timestamp, legacy_timezone=legacy_timezone)
+    # Do not roll a holiday/weekend window into an unrelated market session.
+    if day >= NEW_DAILY_CONTRACT and not is_market_trading_day(day):
+        raise ValueError("Massive daily bar attributed to a closed market date")
+    return day.isoformat()
+
+
 def _extract_close_series_from_massive_payload(payload: Any, start_date: str, end_date: str) -> dict[str, float]:
     if not isinstance(payload, dict):
         return {}
@@ -1280,10 +1321,11 @@ def _extract_close_series_from_massive_payload(payload: Any, start_date: str, en
         close_raw = row.get("c")
         try:
             close_value = float(close_raw)
-            day = datetime.fromtimestamp(float(timestamp) / 1000, tz=timezone.utc).date().isoformat()
+            day = _massive_daily_date(timestamp, legacy_timezone="UTC")
         except (TypeError, ValueError, OSError):
             continue
-        if start_date <= day <= end_date and close_value > 0:
+        if start_date <= day <= min(end_date, get_expected_latest_market_date(provider='massive').isoformat()) and close_value > 0:
+            if day in price_map and price_map[day] != close_value:return {}
             price_map[day] = close_value
     return dict(sorted(price_map.items()))
 
@@ -1303,10 +1345,11 @@ def _extract_volume_series_from_massive_payload(payload: Any, start_date: str, e
         volume_raw = row.get("v")
         try:
             volume_value = float(volume_raw)
-            day = datetime.fromtimestamp(float(timestamp) / 1000, tz=timezone.utc).date().isoformat()
+            day = _massive_daily_date(timestamp, legacy_timezone="UTC")
         except (TypeError, ValueError, OSError):
             continue
-        if start_date <= day <= end_date and volume_value > 0:
+        if start_date <= day <= min(end_date, get_expected_latest_market_date(provider='massive').isoformat()) and volume_value > 0:
+            if day in volume_map and volume_map[day] != volume_value:return {}
             volume_map[day] = volume_value
     return dict(sorted(volume_map.items()))
 
@@ -1329,11 +1372,12 @@ def _extract_price_bars_from_massive_payload(
         if not isinstance(row, dict):
             continue
         try:
-            day = datetime.fromtimestamp(float(row.get("t")) / 1000, tz=timezone.utc).date().isoformat()
+            day = _massive_daily_date(row.get("t"), legacy_timezone="UTC")
         except (TypeError, ValueError, OSError):
             continue
-        if day < start_date or day > end_date:
+        if day < start_date or day > min(end_date, get_expected_latest_market_date(provider='massive').isoformat()):
             continue
+        if day in bars:return {}
         close_value = _float_or_none(row.get("c"))
         if close_value is None:
             continue
@@ -1599,7 +1643,7 @@ def _selected_massive_bars(symbol, start, end, *, adjusted, allow_user_request=F
         latest_complete = get_expected_latest_market_date().isoformat()
         for row in rows:
             try:
-                day = datetime.fromtimestamp(float(row['t']) / 1000, tz=timezone.utc).astimezone(ZoneInfo('America/New_York')).date().isoformat()
+                day = _massive_daily_date(row['t'])
             except (KeyError, ValueError, TypeError, OverflowError, OSError):
                 continue
             close = _number(row.get('c'), positive=True)

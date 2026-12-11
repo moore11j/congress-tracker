@@ -24,6 +24,7 @@ from app.services.data_enrichment_queue import (
     is_withdrawn_event_job,
 )
 from app.services.foreign_trade_normalization import normalize_insider_price
+from app.services.price_lookup import _valid_price_cache_date_clause
 from app.services.returns import signed_return_pct
 from app.utils.symbols import normalize_symbol
 
@@ -683,7 +684,7 @@ def _cached_entry_close(db: Session, symbol: str, trade_date: str) -> PriceCache
     return db.execute(
         select(PriceCache)
         .where(PriceCache.symbol == symbol)
-        .where(PriceCache.date <= trade_date)
+        .where(_valid_price_cache_date_clause(), PriceCache.date <= trade_date)
         .order_by(PriceCache.date.desc())
         .limit(1)
     ).scalar_one_or_none()

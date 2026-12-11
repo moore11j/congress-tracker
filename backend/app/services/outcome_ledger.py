@@ -37,6 +37,8 @@ from app.services.cross_source_divergence import (
     CROSS_SOURCE_DIVERGENCE_METHODOLOGY_VERSION,
     build_cross_source_divergence,
 )
+from app.services.massive_session_dates import daily_bar_available_at
+from app.services.price_lookup import _valid_price_cache_date_clause
 from app.services.outcome_integrity import (
     MARKET_TZ,
     adjusted_price,
@@ -588,6 +590,7 @@ def _price_on_or_before(db: Session, symbol: str, target_date: date) -> PriceCac
     return db.execute(
         select(PriceCache)
         .where(
+            _valid_price_cache_date_clause(),
             PriceCache.symbol == normalized_symbol,
             PriceCache.date <= target_date.isoformat(),
         )
@@ -728,9 +731,13 @@ def _resolve_security(db: Session, symbol: str) -> Security | None:
     return security
 
 
-def _latest_reference_price(db: Session, symbol: str, *, as_of_date: date | None = None) -> tuple[float | None, datetime | None, str | None, date]:
+def _latest_reference_price(
+    db: Session, symbol: str, *, as_of_date: date | None = None, as_of_at: datetime | None = None,
+) -> tuple[float | None, datetime | None, str | None, date]:
     normalized_symbol = symbol.strip().upper()
-    query = select(PriceCache).where(PriceCache.symbol == normalized_symbol)
+    query = select(PriceCache).where(
+        PriceCache.symbol == normalized_symbol, _valid_price_cache_date_clause(as_of=as_of_at)
+    )
     if as_of_date is not None:
         query = query.where(PriceCache.date <= as_of_date.isoformat())
     row = db.execute(query.order_by(PriceCache.date.desc()).limit(1)).scalar_one_or_none()
@@ -740,7 +747,7 @@ def _latest_reference_price(db: Session, symbol: str, *, as_of_date: date | None
         market_date = date.fromisoformat(str(row.date)[:10])
     except ValueError:
         market_date = datetime.now(timezone.utc).date()
-    price_at = datetime.combine(market_date, time(21, 0), tzinfo=timezone.utc)
+    price_at = daily_bar_available_at(market_date, row.price_source) or datetime.combine(market_date, time(21, 0), tzinfo=timezone.utc)
     return row.close, price_at, row.price_source or "price_cache", market_date
 
 
@@ -801,6 +808,7 @@ def capture_live_confirmation_score_snapshot(
             db,
             normalized_symbol,
             as_of_date=event_market_date,
+            as_of_at=calculated,
         )
         if reference_price is None:
             _increment_counter(db, OUTCOMES_LEDGER_MISSING_PRICE_KEY)
@@ -926,6 +934,7 @@ def _price_on_or_after(db: Session, symbol: str, target_date: date) -> PriceCach
     return db.execute(
         select(PriceCache)
         .where(
+            _valid_price_cache_date_clause(),
             PriceCache.symbol == normalized_symbol,
             PriceCache.date >= target_date.isoformat(),
         )
@@ -986,6 +995,7 @@ def _prefetch_outcome_price_rows(
     rows = db.execute(
         select(PriceCache)
         .where(
+            _valid_price_cache_date_clause(),
             PriceCache.symbol.in_(symbols),
             PriceCache.date >= min_needed_date.isoformat(),
             PriceCache.date <= max_lookup_date.isoformat(),
@@ -1370,6 +1380,7 @@ def _current_marks_for_events(
     rows = db.execute(
         select(PriceCache)
         .where(
+            _valid_price_cache_date_clause(),
             PriceCache.symbol.in_(symbols),
             PriceCache.date >= min_entry_date.isoformat(),
             PriceCache.date <= datetime.now(timezone.utc).date().isoformat(),

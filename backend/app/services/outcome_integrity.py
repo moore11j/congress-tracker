@@ -18,7 +18,8 @@ from app.models import (
     PriceCache,
     TickerContextBundleCache,
 )
-from app.services.price_lookup import get_expected_latest_market_date, is_market_trading_day
+from app.services.massive_session_dates import daily_bar_available_at
+from app.services.price_lookup import _valid_price_cache_date_clause, get_expected_latest_market_date, is_market_trading_day
 
 
 getcontext().prec = 34
@@ -86,7 +87,7 @@ def _first_price_row(db: Session, symbol: str, start_day: date, *, strict: bool 
     comparison = PriceCache.date > start_day.isoformat() if strict else PriceCache.date >= start_day.isoformat()
     return db.execute(
         select(PriceCache)
-        .where(PriceCache.symbol == symbol.strip().upper(), comparison)
+        .where(_valid_price_cache_date_clause(), PriceCache.symbol == symbol.strip().upper(), comparison)
         .order_by(PriceCache.date.asc())
         .limit(1)
     ).scalar_one_or_none()
@@ -98,8 +99,15 @@ def canonical_entry_session_row(db: Session, snapshot: ConfirmationScoreSnapshot
     return _first_price_row(db, snapshot.ticker_at_time, local.date(), strict=strict)
 
 
+def regular_session_price(row: PriceCache | None, kind: str) -> Decimal | None:
+    if row is None or daily_bar_available_at(row.date, row.price_source) is not None:
+        # Overnight OHLC cannot verify an official cash-session open or close.
+        return None
+    return adjusted_price(row, kind)
+
+
 def _consistent_ohlc(row: PriceCache) -> tuple[Decimal, Decimal, Decimal] | None:
-    opened = adjusted_price(row, "open")
+    opened = regular_session_price(row, "open")
     high = adjusted_price(row, "high")
     low = adjusted_price(row, "low")
     if opened is None or high is None or low is None or min(opened, high, low) <= 0:
@@ -321,8 +329,8 @@ def materialize_outcome_horizons(
 
         benchmark_row = price_row(entry.benchmark_symbol)
         security_row = price_row(entry.ticker_at_time)
-        security_price = adjusted_price(security_row, "close")
-        benchmark_price = adjusted_price(benchmark_row, "close")
+        security_price = regular_session_price(security_row, "close")
+        benchmark_price = regular_session_price(benchmark_row, "close")
         if (
             security_row is None
             or benchmark_row is None
@@ -479,6 +487,7 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
     security_rows = db.execute(
         select(PriceCache)
         .where(
+            _valid_price_cache_date_clause(),
             PriceCache.symbol == entry.ticker_at_time,
             PriceCache.date >= entry.entry_session_date.isoformat(),
             PriceCache.date <= end_day.isoformat(),
@@ -488,6 +497,7 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
     benchmark_rows = db.execute(
         select(PriceCache)
         .where(
+            _valid_price_cache_date_clause(),
             PriceCache.symbol == entry.benchmark_symbol,
             PriceCache.date >= entry.entry_session_date.isoformat(),
             PriceCache.date <= end_day.isoformat(),
@@ -512,8 +522,8 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
     for benchmark_row in benchmark_rows:
         day = _price_day(benchmark_row)
         security_row = security_by_day.get(day)
-        security_close = adjusted_price(security_row, "close")
-        benchmark_close = adjusted_price(benchmark_row, "close")
+        security_close = regular_session_price(security_row, "close")
+        benchmark_close = regular_session_price(benchmark_row, "close")
         if security_close is None or benchmark_close is None:
             continue
         security_return = _return_pct(entry_price, security_close)
