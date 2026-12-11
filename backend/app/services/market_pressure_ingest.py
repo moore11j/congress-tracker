@@ -19,6 +19,7 @@ from app.clients.fmp import FMP_BASE_URL
 from app.clients.massive_stocks import selected as massive_stocks_selected
 from app.models import MarketPressureSnapshot, PriceCache, QuoteCache
 from app.services import market_pressure
+from app.services.price_lookup import _valid_price_cache_date_clause
 from app.services.provider_usage import ensure_fmp_live_allowed, record_provider_response
 from app.services.quote_lookup import get_current_prices_meta_db, quote_cache_upsert_many
 
@@ -286,7 +287,7 @@ def _fresh_quote_rows(
 def _previous_closes(db: Session, symbols: list[str], today: date) -> dict[str, tuple[str, float]]:
     rows = db.execute(
         select(PriceCache.symbol, PriceCache.date, PriceCache.close)
-        .where(PriceCache.symbol.in_(symbols), PriceCache.date < today.isoformat())
+        .where(_valid_price_cache_date_clause(), PriceCache.symbol.in_(symbols), PriceCache.date < today.isoformat())
         .order_by(PriceCache.symbol.asc(), PriceCache.date.desc())
     ).all()
     result: dict[str, tuple[str, float]] = {}

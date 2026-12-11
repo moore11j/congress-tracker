@@ -283,10 +283,19 @@ def test_public_snapshot_exposes_canonical_entry_date_instead_of_snapshot_market
         assert payload["entry_timestamp"] == "2026-01-06T14:30:00+00:00"
 
 
-def test_horizon_balanced_snapshot_sample_contains_matured_and_open_events():
+def test_horizon_balanced_snapshot_sample_contains_matured_and_open_events(monkeypatch):
+    from app.services import outcome_integrity as integrity, outcome_ledger as ledger
+    # Fixed trading days keep this sampling test independent of today's weekend
+    # and provider-contract boundary. New-contract evidence has its own tests.
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026,6,26,23,tzinfo=UTC).astimezone(tz)
+    monkeypatch.setattr(ledger,'datetime',Clock)
+    monkeypatch.setattr(integrity,'get_expected_latest_market_date',lambda:date(2026,6,26))
     engine = _engine()
     with Session(engine) as db:
-        today = datetime.now(UTC).date()
+        today = date(2026,6,26)
         matured_day = today - timedelta(days=10)
         pending_day = today - timedelta(days=2)
         matured_snapshot = _snapshot(

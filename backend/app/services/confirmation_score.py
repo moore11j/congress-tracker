@@ -10,6 +10,7 @@ from typing import Any, Literal, Sequence
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.clients.massive_stocks import selected as massive_stocks_selected
 from app.models import ConfirmationMonitoringEvent, ConfirmationMonitoringSnapshot, Event, PriceCache
 from app.services.event_activity_filters import insider_visibility_clause
 from app.services.fundamentals_cache import cached_fundamentals_by_symbol, fundamentals_summary_from_cache_row
@@ -28,7 +29,13 @@ from app.services.analyst_consensus_shadow_review import (
     analyst_consensus_shadow_component_score,
 )
 from app.services.macro_positioning import get_macro_positioning_summary, get_macro_positioning_summaries_for_symbols
-from app.services.price_lookup import get_daily_close_series_with_fallback, get_eod_close_series
+from app.services.massive_session_dates import NEW_DAILY_CONTRACT
+from app.services.price_lookup import (
+    _valid_price_cache_date_clause,
+    get_daily_close_series_with_fallback,
+    get_eod_close_series,
+    get_expected_latest_market_date,
+)
 from app.services.signal_freshness import slim_signal_freshness_bundle
 from app.services.signal_score import calculate_smart_score
 from app.services.why_now import slim_why_now_bundle
@@ -1928,6 +1935,10 @@ def _price_volume_source(
 ) -> ConfirmationSourceSummary:
     end_date = now.date()
     start_date = end_date - timedelta(days=max(lookback_days - 1, 1))
+    if massive_stocks_selected() and end_date >= NEW_DAILY_CONTRACT:
+        end_date = get_expected_latest_market_date(now)
+        if start_date > end_date:
+            return _empty_source("No price confirmation")
     price_map = get_daily_close_series_with_fallback(db, symbol, start_date.isoformat(), end_date.isoformat())
     if len(price_map) < 2:
         return _empty_source("No price confirmation")
@@ -1953,6 +1964,7 @@ def _price_volume_sources(
     lookup_symbols = sorted(set(symbols + [benchmark_symbol]))
     rows = db.execute(
         select(PriceCache.symbol, PriceCache.date, PriceCache.close)
+        .where(_valid_price_cache_date_clause(as_of=now))
         .where(PriceCache.symbol.in_(lookup_symbols))
         .where(PriceCache.date >= start_key)
         .where(PriceCache.date <= end_key)

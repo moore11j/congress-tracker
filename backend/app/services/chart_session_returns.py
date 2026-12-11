@@ -7,6 +7,7 @@ import math
 from zoneinfo import ZoneInfo
 
 from app.models import PriceCache
+from app.services.massive_session_dates import NEW_DAILY_CONTRACT
 from app.services.price_lookup import is_market_trading_day, previous_market_trading_day
 
 MARKET_TZ = ZoneInfo("America/New_York")
@@ -51,6 +52,9 @@ def intraday_session_returns(db, symbol, point, *, selected_massive):
         row = db.get(PriceCache, (symbol, session.isoformat()))
         if selected_massive and (row is None or row.price_source not in {"massive", "massive+corporate_actions"}
                                  or row.adjustment_status != "split_adjusted_price_return"):
+            return None
+        if row is not None and (row.price_source or "").startswith("massive") and session >= NEW_DAILY_CONTRACT:
+            # The daily window includes extended hours and cannot verify the cash-session close.
             return None
         # Match the daily chart's split-adjusted price-return close, not a total
         # return series or the snapshot's potentially different price basis.

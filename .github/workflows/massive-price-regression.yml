@@ -6,6 +6,8 @@ on:
       - "backend/app/services/price*.py"
       - "backend/app/services/quote_lookup.py"
       - "backend/app/services/chart_session_returns.py"
+      - "backend/app/services/massive_session_dates.py"
+      - "backend/tests/test_incident_historical_price_reads.py"
       - "backend/app/services/data_enrichment_queue.py"
       - "backend/app/routers/events.py"
       - "backend/tests/test_insider_profile_lookback_validation.py"
@@ -47,6 +49,7 @@ jobs:
         run: >-
           python -m pytest
           tests/test_massive_price_core.py tests/test_massive_price_alert_replay.py
+          tests/test_massive_daily_contract_dec7.py tests/test_incident_historical_price_reads.py
           tests/test_massive_quote_refresh_cadence.py tests/test_data_enrichment_queue_validation.py tests/test_enrichment_queue_fairness.py tests/test_priority_ticker_prewarm.py tests/test_ticker_bundle_preparation_receipt.py
           tests/test_massive_public_callers.py tests/test_massive_chart_session_returns.py tests/test_massive_absolute_alerts.py tests/test_custom_alert_rules.py
           tests/test_massive_financials_contract.py tests/test_price_alert_reference.py

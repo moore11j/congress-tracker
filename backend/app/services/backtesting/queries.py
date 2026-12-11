@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Event, PriceCache, SavedScreen, SavedScreenEvent, SavedScreenSnapshot, Security, Watchlist, WatchlistItem
 from app.services.backtesting.models import BacktestSignal, BacktestStrategyConfig
+from app.services.price_lookup import _valid_price_cache_date_clause
 from app.services.saved_screen_params import load_saved_screen_params
 from app.services.screener import build_screener_rows, screener_params_from_mapping
 from app.services.ticker_meta import normalize_cik
@@ -284,6 +285,7 @@ def load_price_histories(
 
     rows = db.execute(
         select(PriceCache.symbol, PriceCache.date, PriceCache.close)
+        .where(_valid_price_cache_date_clause())
         .where(PriceCache.symbol.in_(lookup_symbols))
         .where(PriceCache.date >= start_date.isoformat())
         .where(PriceCache.date <= end_date.isoformat())

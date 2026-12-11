@@ -121,7 +121,8 @@ def test_holiday_weekend_early_close_and_dst(db, timestamp, day, prior, session)
     close(db, day, 101)
     row = result(db, timestamp, 101)
     assert row["market_session"] == session and row["previous_close_date"] == prior
-    assert row["day_change_pct"] == 1
+    # New overnight aggregates cannot stand in for a regular-session close.
+    assert row["day_change_pct"] == (None if day >= '2026-12-07' else 1)
 
 
 @pytest.mark.parametrize("timestamp", ["invalid", "2026-11-25T15:00:00", "2026-11-26T15:00:00Z"])

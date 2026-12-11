@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ConfirmationScoreSnapshot, PriceCache, QuoteCache, ResearchThesis, ResearchThesisMarketBaseline
+from app.services.massive_session_dates import daily_bar_available_at
+from app.services.price_lookup import _valid_price_cache_date_clause
 
 NY = ZoneInfo("America/New_York")
 
@@ -33,7 +35,8 @@ def close_price(row):
 
 
 def close_time(row):
-    return datetime.combine(datetime.fromisoformat(row.date).date(), time(16), NY).astimezone(timezone.utc)
+    day = datetime.fromisoformat(row.date).date()
+    return daily_bar_available_at(day, row.price_source) or datetime.combine(day, time(16), NY).astimezone(timezone.utc)
 
 
 def latest_score(db, security_id, cutoff):
@@ -57,6 +60,7 @@ def market_context(db: Session, thesis: ResearchThesis, cutoff: datetime, *, his
     symbol = thesis.ticker_at_creation
     score = latest_score(db, thesis.security_id, cutoff)
     rows = db.execute(select(PriceCache).where(
+        _valid_price_cache_date_clause(as_of=cutoff),
         PriceCache.symbol == symbol, PriceCache.date <= cutoff.astimezone(NY).date().isoformat(),
         PriceCache.date >= (cutoff - timedelta(days=10)).date().isoformat(),
     ).order_by(PriceCache.date.desc()).limit(8)).scalars().all()
@@ -110,6 +114,7 @@ def thesis_market(db: Session, thesis: ResearchThesis, current=None):
     if base_price and price and current.get("price_as_of") and baseline.get("price_as_of"):
         start, end = datetime.fromisoformat(baseline["price_as_of"]), datetime.fromisoformat(current["price_as_of"])
         splits = db.execute(select(PriceCache.date).where(
+            _valid_price_cache_date_clause(as_of=end),
             PriceCache.symbol == thesis.ticker_at_creation,
             PriceCache.date > start.astimezone(NY).date().isoformat(),
             PriceCache.date <= end.astimezone(NY).date().isoformat(),
