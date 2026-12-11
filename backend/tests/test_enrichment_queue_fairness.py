@@ -134,3 +134,28 @@ def test_deadline_leaves_unprocessed_jobs_queued(monkeypatch):
     assert result == {"processed": 5, "succeeded": 5, "failed": 0, "skipped": 5}
     db.expire_all()
     assert sum(row.status == "queued" for row in db.scalars(select(DataEnrichmentJob))) == 35
+
+
+def test_bundle_is_first_fair_slot_before_pressure_stop_without_starving_other_types(monkeypatch):
+    db, now = fixture(monkeypatch)
+    add(db, now, "ticker_meta", 1300, 25, age=900)
+    kinds = ["cik_meta", "fundamentals", "press_releases", "news_stock",
+             "ticker_financials", "sec_filings", "technical_indicators", "profile"]
+    for kind in kinds:
+        add(db, now, kind, 30, 35, age=900)
+    add(db, now, "ticker_context_bundle", 217, 90, age=850)
+    future = add(db, now, "ticker_context_bundle", 1, 1, age=-5)
+    selected = queue._select_enrichment_jobs(db, now=now, limit=120)
+    assert len(selected) == len({row["id"] for row in selected}) == 120
+    assert selected[4]["job_type"] == "ticker_context_bundle"
+    assert {row["job_type"] for row in selected} >= set(kinds)
+    assert sum(row["job_type"] == "ticker_meta" for row in selected) >= 96
+    assert not set(future) & {row["id"] for row in selected}
+    seen = []
+    monkeypatch.setattr(queue, "_process_one", lambda _db, job: seen.append(job.job_type))
+    monkeypatch.setenv("DATA_ENRICHMENT_QUEUE_PER_JOB_GUARD_ENABLED", "true")
+    monkeypatch.setattr(queue, "_check_enrichment_queue_pressure", lambda _db: SimpleNamespace(
+        proceed=len(seen) < 5, reason="pressure", to_dict=lambda: {}))
+    result = queue.process_data_enrichment_jobs(limit=120)
+    assert seen == ["ticker_meta"] * 4 + ["ticker_context_bundle"]
+    assert result == {"processed": 5, "succeeded": 5, "failed": 0, "skipped": 115}
