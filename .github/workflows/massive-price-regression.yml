@@ -7,6 +7,9 @@ on:
       - "backend/app/services/quote_lookup.py"
       - "backend/app/services/chart_session_returns.py"
       - "backend/app/services/data_enrichment_queue.py"
+      - "backend/app/routers/events.py"
+      - "backend/tests/test_insider_profile_lookback_validation.py"
+      - "backend/tests/test_insider_scoped_profiles.py"
       - "backend/tests/test_priority_ticker_prewarm.py"
       - "backend/tests/test_ticker_bundle_preparation_receipt.py"
       - "frontend/components/insider/InsiderAnalyticsClient.tsx"
@@ -55,6 +58,8 @@ jobs:
           tests/test_fundamentals_provider_baseline.py tests/test_member_quote_cache.py
           tests/test_outcome_horizon_price_reads.py tests/test_institutional_price_boundaries.py
           tests/test_confirmation_monitoring.py
+          tests/test_insider_profile_lookback_validation.py tests/test_insider_scoped_profiles.py
+          tests/test_insider_page_consistency.py tests/test_insider_nonmarket_display.py tests/test_request_admission.py
           tests/test_massive_digest_observations.py tests/test_email_digests.py
           tests/test_digest_source_integrity.py tests/test_top_ideas_digest.py
           -q --disable-warnings --junitxml=massive-price-results.xml

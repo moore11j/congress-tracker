@@ -106,7 +106,8 @@ def test_insider_profile_event_endpoints_reject_oversized_lookbacks(api_db, path
     status, body = asyncio.run(_call_app(f"{path}?lookback_days=2000"))
 
     assert status == 400
-    assert body["detail"] == "Invalid lookback_days. Allowed values: 30, 90, 180, 365, 1095."
+    expected = "7, 30, 90, 180, 365, 1095" if path.endswith("/alpha-summary") else "30, 90, 180, 365, 1095"
+    assert body["detail"] == f"Invalid lookback_days. Allowed values: {expected}."
 
 
 def test_insider_stock_chart_rejects_oversized_lookback(api_db):
@@ -160,3 +161,64 @@ def test_insider_recent_trades_public_route_returns_same_rows_for_guest_and_free
     assert guest_body["limit"] == 20
     assert guest_body["items"][0]["symbol"] == "PLTR"
     assert free_body == guest_body
+
+
+@pytest.mark.parametrize("tier", [None, "free", "premium", "pro"])
+@pytest.mark.parametrize("days", [7, 30, 90, 180, 365])
+def test_actual_alpha_route_accepts_every_visible_performance_period(api_db, monkeypatch, tier, days):
+    # Exercise the real route/validator/auth code rather than a mock HTTP200.
+    import socket
+    connect = socket.socket.connect
+    def denied(sock, address):
+        # Windows asyncio creates its internal socketpair on loopback.
+        if isinstance(address, tuple) and address[0] in ("127.0.0.1", "::1"):
+            return connect(sock, address)
+        raise AssertionError("No provider calls in Insider period acceptance")
+    monkeypatch.setattr(socket.socket, "connect", denied)
+    headers = []
+    if tier:
+        with api_db() as db:
+            user = UserAccount(email=f"period-{tier}@example.com", role="user", entitlement_tier=tier)
+            db.add(user); db.commit()
+            token = sign_session_payload({"uid": user.id, "email": user.email})
+        headers = [(b"cookie", f"{SESSION_COOKIE_NAME}={token}".encode("ascii"))]
+    status, body = asyncio.run(_call_app(f"/api/insiders/0000919484/alpha-summary?lookback_days={days}", headers))
+    assert status == 200
+    assert body["lookback_days"] == days
+
+
+@pytest.mark.parametrize("route", ["summary", "trades", "top-tickers"])
+def test_week_performance_does_not_expand_unrelated_activity_filters(api_db, route):
+    status, _ = asyncio.run(_call_app(f"/api/insiders/0000919484/{route}?lookback_days=7"))
+    assert status == 400
+
+
+@pytest.mark.parametrize("days", [0, 6, 8, 2000])
+def test_alpha_route_keeps_bounded_discrete_periods(api_db, days):
+    status, body = asyncio.run(_call_app(f"/api/insiders/0000919484/alpha-summary?lookback_days={days}"))
+    assert status == 400
+    assert body["detail"] == "Invalid lookback_days. Allowed values: 7, 30, 90, 180, 365, 1095."
+
+
+@pytest.mark.parametrize('days,expected', [(7,[7001]), (30,[7001,7002])])
+def test_week_alpha_route_restricts_actual_events_without_source_fetch(api_db, monkeypatch, days, expected):
+    from datetime import timedelta
+    now = datetime.now(timezone.utc)
+    with api_db() as db:
+        for event_id, age in [(7001,3),(7002,15)]:
+            stamp=now-timedelta(days=age)
+            db.add(Event(id=event_id,event_type='insider_trade',ts=stamp,event_date=stamp,
+                symbol='TEST',source='sec_form4',trade_type='purchase',amount_min=1000,amount_max=1000,
+                payload_json=json.dumps({'symbol':'TEST','transaction_date':stamp.date().isoformat(),
+                    'reporting_cik':'0000919484','insider_name':'Synthetic Director'})))
+        db.commit()
+    matched=[]
+    def outcomes(db, events, *args):
+        matched.extend(e.id for e,payload in events)
+        return {},[]
+    monkeypatch.setattr(events_router,'_load_insider_trade_outcomes',outcomes)
+    monkeypatch.setattr(events_router,'get_eod_close_series',lambda **kwargs:{})
+    monkeypatch.setattr(events_router,'_transient_insider_trade_outcomes',lambda *a,**k:[])
+    status,body=asyncio.run(_call_app(f'/api/insiders/0000919484/alpha-summary?lookback_days={days}'))
+    assert status==200 and body['lookback_days']==days
+    assert sorted(matched)==expected
