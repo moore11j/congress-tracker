@@ -363,8 +363,8 @@ export function InsiderAnalyticsClient({
     const controller = new AbortController();
     let cancelled = false;
     setLiveSummary(summary);
-    runPanelRequest(() => getInsiderSummary(reportingCik, lookbackDays, issuer, {
-      signal: controller.signal,
+    runPanelRequest((requestSignal) => getInsiderSummary(reportingCik, lookbackDays, issuer, {
+      signal: requestSignal,
       source: "InsiderAnalyticsSummaryClient",
     }), controller.signal)
       .then((data) => {
@@ -383,10 +383,10 @@ export function InsiderAnalyticsClient({
     setLoading(!initialTrades || initialTrades.lookback_days !== lookbackDays || initialTrades.page !== recentTradesPage);
     setTradesUnavailable(false);
 
-    runPanelRequest(() => getInsiderTrades(reportingCik, lookbackDays, RECENT_TRADES_PAGE_SIZE, issuer, {
+    runPanelRequest((requestSignal) => getInsiderTrades(reportingCik, lookbackDays, RECENT_TRADES_PAGE_SIZE, issuer, {
       page: recentTradesPage,
       source: "InsiderTrades",
-      signal: controller.signal,
+      signal: requestSignal,
     }), controller.signal)
       .then((data) => {
         if (!cancelled) setTrades(data);
@@ -410,11 +410,11 @@ export function InsiderAnalyticsClient({
     setPerformanceLoading(!initialAlphaSummary || initialAlphaSummary.lookback_days !== performanceLookbackDays);
     setAlphaUnavailable(false);
 
-    runPanelRequest(() => getInsiderAlphaSummary(reportingCik, {
+    runPanelRequest((requestSignal) => getInsiderAlphaSummary(reportingCik, {
       lookback_days: performanceLookbackDays,
       issuer,
       source: "InsiderAlphaSummary",
-      signal: controller.signal,
+      signal: requestSignal,
     }), controller.signal)
       .then((data) => {
         if (!cancelled) setAlphaSummary(data);
@@ -435,10 +435,10 @@ export function InsiderAnalyticsClient({
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
-    runPanelRequest(() => getInsiderTrades(reportingCik, ACTIVITY_TREND_LOOKBACK_DAYS, TREND_TRADES_LIMIT, issuer, {
+    runPanelRequest((requestSignal) => getInsiderTrades(reportingCik, ACTIVITY_TREND_LOOKBACK_DAYS, TREND_TRADES_LIMIT, issuer, {
       page: 0,
       source: "InsiderActivityTrend",
-      signal: controller.signal,
+      signal: requestSignal,
     }), controller.signal)
       .then((data) => {
         if (!cancelled) setTrendTrades(data);
@@ -456,11 +456,11 @@ export function InsiderAnalyticsClient({
     let cancelled = false;
     setStockChartLoading(true);
     setStockChartUnavailable(false);
-    runPanelRequest(() => getInsiderStockChart(reportingCik, {
+    runPanelRequest((requestSignal) => getInsiderStockChart(reportingCik, {
       lookback_days: ACTIVITY_TREND_LOOKBACK_DAYS,
       symbol: stockSymbol,
       source: "InsiderStockChart",
-      signal: controller.signal,
+      signal: requestSignal,
     }), controller.signal)
       .then((data) => {
         if (!cancelled) setStockChart(data);

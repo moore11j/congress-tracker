@@ -71,7 +71,7 @@ test("actual insider effects preserve panel scope while serializing all five API
 test("component cleanup cancels queued panels and ignores the obsolete active result", async () => {
   const h = mount(); await tick(); assert.equal(h.calls.length, 1);
   h.cleanup.forEach(fn => fn());
-  assert.equal(h.calls[0].at(-1).signal.aborted, true);
+  assert.equal(h.calls[0].at(-1).signal.aborted, false); // Server work must settle before releasing the lane.
   h.pending[0].resolve({ obsolete: true }); await tick(); await tick();
   assert.equal(h.calls.length, 1);
   assert.equal(h.states.some(value => value?.obsolete), false);

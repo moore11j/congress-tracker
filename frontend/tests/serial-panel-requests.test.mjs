@@ -68,3 +68,19 @@ test("component instances do not share responses, queued work or account state",
   assert.equal(await second(async () => "separate"), "separate");
   gate.resolve("first"); assert.equal(await pending, "first");
 });
+
+test("effect cancellation cannot release the lane while the admitted server request is running", async () => {
+  const run = createSerialRequestQueue(); const server = deferred();
+  const consumer = new AbortController(); let requestSignal; let nextStarted = false;
+  const first = run(signal => {
+    requestSignal = signal;
+    return new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      server.promise.then(resolve);
+    });
+  }, consumer.signal);
+  await tick(); consumer.abort();
+  const next = run(async () => { nextStarted = true; return "current"; });
+  await tick(); assert.equal(requestSignal.aborted, false); assert.equal(nextStarted, false);
+  server.resolve("obsolete"); await first; assert.equal(await next, "current");
+});
