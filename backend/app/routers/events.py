@@ -2350,11 +2350,13 @@ def _insider_filing_date(event: Event, payload: dict) -> str:
     )
 
 
-def _validated_lookback_days(lookback_days: int) -> int:
-    if lookback_days not in ALLOWED_LOOKBACK_DAYS:
+def _validated_lookback_days(lookback_days: int, *, allow_week: bool = False) -> int:
+    allowed = ALLOWED_LOOKBACK_DAYS | {7} if allow_week else ALLOWED_LOOKBACK_DAYS
+    if lookback_days not in allowed:
+        label = ", ".join(str(days) for days in sorted(allowed))
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid lookback_days. Allowed values: {ALLOWED_LOOKBACK_DAYS_LABEL}.",
+            detail=f"Invalid lookback_days. Allowed values: {label}.",
         )
     return lookback_days
 
@@ -2391,8 +2393,9 @@ def _load_insider_events_for_cik(
     include_non_market_activity: bool = False,
     issuer: str | None = None,
     max_events: int | None = None,
+    allow_week: bool = False,
 ) -> list[tuple[Event, dict]]:
-    lookback = _validated_lookback_days(lookback_days)
+    lookback = _validated_lookback_days(lookback_days, allow_week=allow_week)
     normalized_cik = normalize_cik(reporting_cik)
     if not normalized_cik:
         raise HTTPException(status_code=400, detail="Invalid reporting_cik.")
@@ -6363,7 +6366,7 @@ def insider_alpha_summary(
     prefetch_response = api_prefetch_response(request, endpoint="insider_alpha_summary", logger=logger)
     if prefetch_response is not None:
         return prefetch_response
-    lookback_days = _validated_lookback_days(lookback_days)
+    lookback_days = _validated_lookback_days(lookback_days, allow_week=True)
     normalized_cik = normalize_cik(reporting_cik)
     benchmark_symbol = (benchmark or "SPY").strip() or "SPY"
     if is_inactive_logged_out_api_request(request):
@@ -6409,6 +6412,7 @@ def insider_alpha_summary(
         lookback_days,
         issuer=issuer,
         max_events=INSIDER_ANALYTICS_MAX_EVENTS,
+        allow_week=True,
     )
 
     if not matched:
