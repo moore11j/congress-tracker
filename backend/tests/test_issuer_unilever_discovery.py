@@ -69,6 +69,41 @@ def test_quarter_and_year_end_call_identity(year,quarter,day,pdfday):
     assert parsed['has_qa'] and parsed['canonical_key']==f'UL:earnings_transcript:{year}:Q{quarter}'
     assert resolved==metadata and metadata['published_at'].startswith('2026-')
 
+
+def test_current_q3_official_release_wording_and_results_filename():
+    observed=datetime(2026,12,1,tzinfo=timezone.utc)
+    # Structural fixture for the official latest-results page observed Dec 1.
+    raw=index(quarter=3,day='28 October 2026').replace(
+        b'its Q3 Trading Statement',b'its Q3 2026 Trading Statement').replace(
+        b'unilever-q3-2026-transcript.pdf',b'unilever-q3-2026-results-transcript.pdf')
+    metadata=policy.parse_index(raw,company(),observed)[0]
+    assert metadata['published_at']=='2026-10-28'
+    assert metadata['url']=='https://www.unilever.com/files/unilever-q3-2026-results-transcript.pdf'
+    assert policy.parse_candidate(transcript(quarter=3,day='28th October 2026'),metadata,observed)[2]['has_qa']
+    for old,new in [(b'its Q3 2026',b'its Q3 2025'),
+                    (b'q3-2026-results',b'q2-2026-results'),
+                    (b'/files/',b'https://other.example/files/')]:
+        with pytest.raises(DirectSourceError):policy.parse_index(raw.replace(old,new),company(),observed)
+
+def test_complete_official_q3_2026_pdf_preserves_call_and_qa():
+    from pathlib import Path
+    from pypdf import PdfReader
+    import io
+    observed=datetime(2026,12,1,tzinfo=timezone.utc)
+    # The index remains a structural fixture; PDF is the complete official original.
+    page=index(quarter=3,day='28 October 2026').replace(
+        b'its Q3 Trading Statement',b'its Q3 2026 Trading Statement').replace(
+        b'unilever-q3-2026-transcript.pdf',b'unilever-q3-2026-results-transcript.pdf')
+    metadata=policy.parse_index(page,company(),observed)[0]
+    raw=(Path(__file__).parent/'fixtures/unilever_current/q3-2026-transcript.pdf').read_bytes()
+    assert len(raw)==176043
+    assert hashlib.sha256(raw).hexdigest()=='9626f894b53e13ddd59ad4da59a85e82d23743d6d22decbe23654d840026afa2'
+    assert len(PdfReader(io.BytesIO(raw)).pages)==36
+    resolved,text,parsed=policy.parse_candidate(raw,metadata,observed)
+    assert resolved==metadata and parsed['has_qa']
+    assert parsed['canonical_key']=='UL:earnings_transcript:2026:Q3'
+    assert '28th October 2026' in text and 'next week.' in text[-300:]
+
 @pytest.mark.parametrize('old,new',[
  (b'/files/unilever-q2-2026-transcript.pdf',b'https://evil.example/unilever-q2-2026-transcript.pdf'),
  (b'/files/unilever-q2-2026-transcript.pdf',b'http://www.unilever.com/files/unilever-q2-2026-transcript.pdf'),
