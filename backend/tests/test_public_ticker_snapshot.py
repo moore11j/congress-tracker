@@ -69,3 +69,57 @@ def test_actual_cache_only_endpoint_uses_prepared_row_with_anonymous_projection(
         stored.payload_json=json.dumps(old);db.commit()
         assert main._ticker_context_bundle_cached_for_segment(db,symbol='AAPL',user_segment='canonical',side='all',limit=3,lookback_days=30,started_at=0,public_snapshot=True) is None
     engine.dispose()
+
+
+def test_writer_prepares_dated_research_without_promoting_stale_quote(monkeypatch):
+    engine = create_engine("sqlite://")
+    TickerContextBundleCache.__table__.create(engine)
+    row = snapshot()
+    payload = json.loads(row.payload_json)
+    payload["quote"].update(as_of="2026-12-12T00:59:00+00:00", source="massive_minute_snapshot", price_kind="minute_close")
+    original = json.loads(json.dumps(payload))
+    key = main._ticker_context_bundle_cache_key("AAPL", user_segment="canonical", side="all", limit=3, lookback_days=main.CONFIRMATION_SIGNAL_WINDOW_DAYS)
+    monkeypatch.setattr(main, "_ticker_context_bundle_memory_cache_set", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_ticker_context_bundle_memory_cache_get", lambda *a, **k: None)
+    with Session(engine) as db:
+        main._ticker_context_bundle_cache_set(db, key, symbol="AAPL", user_segment="canonical", payload=payload)
+        stored = db.get(TickerContextBundleCache, key)
+        assert stored is not None
+        assert json.loads(stored.payload_json) == original
+        from app.services.data_enrichment_queue import _require_prepared_ticker_bundle
+        _require_prepared_ticker_bundle(db, symbol="AAPL", limit=3)
+        args = dict(symbol="AAPL", user_segment="canonical", side="all", limit=3, lookback_days=30, started_at=0)
+        assert main._ticker_context_bundle_cached_for_segment(db, **args) is None
+        dated = main._ticker_context_bundle_cached_for_segment(db, **args, public_snapshot=True)
+        assert dated["quote"] == original["quote"]
+        assert dated["signals_summary"] == original["signals_summary"]
+        assert dated["quote"]["stale"] is True
+    engine.dispose()
+
+
+def _captured_dated_quotes():
+    from pathlib import Path
+    return json.loads((Path(__file__).parent / "fixtures/preparation/dated_quotes_dec12.json").read_text())["quotes"]
+
+
+@pytest.mark.parametrize("observation", _captured_dated_quotes(), ids=lambda row: row["symbol"])
+def test_captured_quote_age_blocks_live_quote_but_not_research_preparation(observation, monkeypatch):
+    engine = create_engine("sqlite://")
+    TickerContextBundleCache.__table__.create(engine)
+    symbol = observation["symbol"]
+    payload = json.loads(snapshot().payload_json)
+    payload["symbol"] = symbol
+    payload["quote"] = {"current_price": observation["price"], "as_of": observation["asof_ts"],
+        "stale": observation["is_stale"], "source": observation["source"], "price_kind": observation["price_kind"]}
+    assert not main._ticker_context_bundle_cache_payload_is_complete(payload)
+    key = main._ticker_context_bundle_cache_key(symbol, user_segment="canonical", side="all", limit=3, lookback_days=main.CONFIRMATION_SIGNAL_WINDOW_DAYS)
+    monkeypatch.setattr(main, "_ticker_context_bundle_memory_cache_set", lambda *a, **k: None)
+    with Session(engine) as db:
+        main._ticker_context_bundle_cache_set(db, key, symbol=symbol, user_segment="canonical", payload=payload)
+        from app.services.data_enrichment_queue import _require_prepared_ticker_bundle
+        _require_prepared_ticker_bundle(db, symbol=symbol, limit=3)
+        stored = json.loads(db.get(TickerContextBundleCache, key).payload_json)
+        assert stored["quote"] == payload["quote"]
+        assert stored["quote"]["stale"] is True
+        assert stored["quote"]["as_of"] != observation["cached_at"]
+    engine.dispose()

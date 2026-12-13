@@ -217,6 +217,14 @@ def enqueue_data_enrichment_job(
                 return False
             if existing.status == "done" and _job_completed_recently(existing, now):
                 return False
+            # Repeated prewarm/page demand must not override a failed bundle's
+            # existing bounded backoff. Keep the lifetime attempt audit intact.
+            if existing.job_type == "ticker_context_bundle" and existing.status == "failed":
+                due = existing.next_run_at
+                if due is not None:
+                    due = due.replace(tzinfo=timezone.utc) if due.tzinfo is None else due
+                    if due > now:
+                        return False
             existing.status = "queued"
             existing.reason = reason
             existing.source = source
@@ -1012,7 +1020,7 @@ def process_data_enrichment_jobs(
                 job.attempts = attempts
                 job.status = "failed" if attempts >= max_attempts else "queued"
                 job.reason = str(reason_code or job.reason or "job_failed")[:100]
-                job.error = str(reason_code or exc)[:500]
+                job.error = str(exc)[:500] if isinstance(exc, TickerBundlePreparationError) else str(reason_code or exc)[:500]
                 job.next_run_at = datetime.now(timezone.utc) + timedelta(minutes=min(60, 2 ** min(attempts, 6)))
                 job.updated_at = datetime.now(timezone.utc)
                 db.commit()
@@ -1055,9 +1063,10 @@ class TickerBundlePreparationError(RuntimeError):
 def _require_prepared_ticker_bundle(db: Session, *, symbol: str, limit: int) -> None:
     """A successful builder call is not proof that its output was persisted.
 
-    The builder deliberately rejects incomplete/stale-quote payloads and can
-    suppress cache-write errors for interactive readers. Background preparation
-    must observe a usable durable output before the queue records success.
+    The builder can suppress cache-write errors for interactive readers.
+    Background preparation must observe a newly prepared, complete dated output.
+    A stale market quote remains explicitly stale; it is not a failed research
+    preparation and must not trigger repeated builds during market closures.
     """
     from app.models import TickerContextBundleCache
     from app.main import (_ticker_context_bundle_cache_key,
@@ -1079,7 +1088,10 @@ def _require_prepared_ticker_bundle(db: Session, *, symbol: str, limit: int) -> 
         payload = json.loads(row.payload_json)
     except (TypeError, ValueError):
         raise TickerBundlePreparationError("ticker_bundle_output_invalid") from None
-    if not _ticker_context_bundle_cache_payload_is_complete(payload):
+    from app.services.public_ticker_snapshot import prepared_snapshot
+    if prepared_snapshot(row, symbol=normalize_symbol(symbol), now=now) is None:
+        raise TickerBundlePreparationError("ticker_bundle_output_identity_or_date_invalid")
+    if not _ticker_context_bundle_cache_payload_is_complete(payload, allow_stale_quote=True):
         raise TickerBundlePreparationError("ticker_bundle_output_incomplete")
 
 

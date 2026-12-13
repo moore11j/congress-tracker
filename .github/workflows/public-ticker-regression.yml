@@ -15,6 +15,7 @@ on:
       - "backend/tests/test_native_cash_flow_display.py"
       - "backend/app/services/public_ticker_snapshot.py"
       - "backend/tests/test_public_ticker*.py"
+      - "backend/tests/fixtures/preparation/**"
       - "frontend/lib/api.ts"
       - "frontend/tests/ticker-fetch-freshness.test.mjs"
       - "frontend/components/ticker/TickerFundamentalsSnapshot.tsx"
