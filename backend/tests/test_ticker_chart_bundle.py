@@ -1,4 +1,7 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -577,16 +580,27 @@ def test_ticker_chart_request_time_refreshes_stale_recent_history(monkeypatch):
     assert bundle["freshness"]["is_stale"] is False
 
 
-def test_ticker_chart_request_time_uses_alternate_source_when_dense_history_tail_is_stale(monkeypatch):
+@pytest.mark.parametrize("session_date", ["2026-11-25", "2026-12-11"])
+def test_ticker_chart_request_time_uses_alternate_source_when_dense_history_tail_is_stale(monkeypatch, session_date):
     db = _session()
     monkeypatch.setenv("FMP_API_KEY", "test-key")
     monkeypatch.setenv("MASSIVE_API_KEY", "massive-test-key")
-    expected = datetime.now(timezone.utc).date()
+    # Test both provider timestamp contracts against a completed trading session,
+    # independently of the runner's wall clock, weekend or overnight boundary.
+    expected = date.fromisoformat(session_date)
+    frozen_now = datetime.combine(expected + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc) + timedelta(hours=12)
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen_now.astimezone(tz) if tz else frozen_now.replace(tzinfo=None)
+    monkeypatch.setattr("app.main.datetime", FrozenDatetime)
+    monkeypatch.setattr("app.services.price_lookup.datetime", FrozenDatetime)
     stale_day = expected - timedelta(days=6)
     _disable_chart_metric_fetches(monkeypatch)
     monkeypatch.setattr("app.main.get_expected_latest_market_date", lambda: expected)
     monkeypatch.setattr("app.main._quote_snapshot_from_fmp", lambda symbol: {})
     monkeypatch.setattr("app.main.get_current_prices_db", lambda db, symbols: {})
+    monkeypatch.setattr("app.main.get_current_prices_meta_db", lambda *a, **k: ({}, {}))
     monkeypatch.setattr("app.main._query_unified_signals", lambda **kwargs: [])
     db.add(PriceCache(symbol="NVDA", date=stale_day.isoformat(), close=180.0))
     db.add(PriceCache(symbol="SPY", date=expected.isoformat(), close=5200.0))
@@ -601,16 +615,20 @@ def test_ticker_chart_request_time_uses_alternate_source_when_dense_history_tail
             idx += 1
         cursor += timedelta(days=1)
 
-    massive_days = [
-        expected - timedelta(days=7),
-        expected - timedelta(days=6),
-        expected - timedelta(days=5),
-        expected - timedelta(days=1),
-        expected,
-    ]
+    from app.services.price_lookup import previous_market_trading_day
+    from app.services.massive_session_dates import NEW_DAILY_CONTRACT
+    massive_days = [expected]
+    for _ in range(4):
+        massive_days.insert(0, previous_market_trading_day(massive_days[0]))
+    def daily_timestamp(day):
+        if day < NEW_DAILY_CONTRACT:
+            return int(datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc).timestamp() * 1000)
+        previous_evening = day - timedelta(days=1)
+        return int(datetime(previous_evening.year, previous_evening.month, previous_evening.day,
+                            21, tzinfo=ZoneInfo("America/New_York")).timestamp() * 1000)
     massive_rows = [
         {
-            "t": int(datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc).timestamp() * 1000),
+            "t": daily_timestamp(day),
             "c": 220.0 + idx,
             "v": 2_000_000 + idx,
         }
