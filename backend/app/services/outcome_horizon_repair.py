@@ -119,7 +119,8 @@ def _repair_public_outcome_horizons(db: Session, *, as_of: date, max_seconds: fl
             price_symbols = {symbol} | {entry.benchmark_symbol for entry in work[symbol]}
             prices = db.scalars(select(PriceCache).where(
                 PriceCache.symbol.in_(price_symbols),
-                PriceCache.date.in_({day.isoformat() for day in days}),
+                PriceCache.date.in_({day.isoformat() for day in days}
+                                    | {entry.entry_session_date.isoformat() for entry in work[symbol]}),
             ).execution_options(populate_existing=True)).all()
             prices_by_key = {(row.symbol, row.date): row for row in prices}
             # Grade immediately after hydration, before another cache writer can

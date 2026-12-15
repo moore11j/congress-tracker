@@ -327,3 +327,23 @@ def test_outcome_continuation_flag_does_not_invalidate_existing_import_template(
     assert preloaded_jobs.preload({'DATABASE_URL':'sqlite:///:memory:', 'WALNUT_OUTCOME_CONTINUATION':'1'})
     assert preloaded_jobs.preload({'DATABASE_URL':'sqlite:///:memory:', 'WALNUT_OUTCOME_CONTINUATION':'0'})
     assert not preloaded_jobs.preload({'DATABASE_URL':'sqlite:///different.db', 'WALNUT_OUTCOME_CONTINUATION':'1'})
+
+
+def test_price_failures_keep_plan_indices_without_retries_or_error_text(monkeypatch):
+    compute, seen, requests, _ = compute_fixture(monkeypatch, 10)
+    checkpoint = MemoryCheckpoint()
+    def price(db, symbol, **kwargs):
+        requests.append(symbol)
+        if symbol == "S8":
+            raise RuntimeError("private provider response")
+        return {"is_stale": symbol in {"S1", "S9"}}
+    compute.ensure_fresh_price_history = price
+    assert run(compute, checkpoint)["status"] == "yielded"
+    result = run(compute, checkpoint)
+    assert result["status"] == "failed" and result["price_failures"] == 3
+    assert result["stale_prices"] == 2 and result["price_exceptions"] == 1
+    assert checkpoint.state["stale_price_indices"] == [1, 9]
+    assert checkpoint.state["price_exception_indices"] == [8]
+    assert requests == checkpoint.state["symbols"] and len(seen) == 10
+    assert "private provider" not in repr(checkpoint.state)
+    assert run(compute, checkpoint)["price_failures"] == 3 and len(requests) == 10

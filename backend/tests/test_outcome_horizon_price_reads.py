@@ -80,7 +80,8 @@ def test_only_required_horizon_prices_are_loaded_from_long_history():
         result,rows,loaded=run_and_read(engine,materialize_cached_outcome_horizons,as_of)
         assert result=={'entries_checked':1,'observations_created':5}
         assert len(rows)==5
-        assert len(loaded)==10, 'Only five target sessions for stock and benchmark are needed'
+        assert len(loaded)==12, 'One basis check and five target sessions for both securities'
+        assert {('CRM','2018-01-02'), ('SPY','2018-01-02')} <= set(loaded)
     finally: engine.dispose()
 
 
@@ -91,7 +92,7 @@ def test_all_observation_fields_match_pre_repair_and_repeat_is_immutable():
         expected,expected_rows,old_reads=run_and_read(original,_reference_cached,as_of)
         actual,actual_rows,new_reads=run_and_read(candidate,materialize_cached_outcome_horizons,as_of)
         assert actual==expected and actual_rows==expected_rows
-        assert len(old_reads)>6000 and len(new_reads)==10
+        assert len(old_reads)>6000 and len(new_reads)==12
         repeated,repeated_rows,repeat_reads=run_and_read(candidate,materialize_cached_outcome_horizons,as_of)
         assert repeated=={'entries_checked':0,'observations_created':0}
         assert repeated_rows==actual_rows and repeat_reads==[]
@@ -112,8 +113,9 @@ def test_query_chunks_do_not_truncate_more_than_400_required_keys():
             db.commit()
         result,rows,reads=run_and_read(engine,materialize_cached_outcome_horizons,target)
         assert result=={'entries_checked':405,'observations_created':405}
-        assert len(rows)==405 and len(reads)==406
-        assert len(set(reads))==406
+        assert len(rows)==405 and len(reads)==812
+        assert set(reads) == {(symbol, day) for symbol in ["SPY", *(f"T{i}" for i in range(405))]
+                              for day in ("2026-01-05", "2026-01-12")}
     finally: engine.dispose()
 
 

@@ -46,6 +46,8 @@ def _receipt(state, status, processed=0):
             'attempted': state.get('cursor', 0),
             'remaining': len(state.get('symbols', [])) - state.get('cursor', 0),
             **{k: state.get(k, 0) for k in ('evaluated', 'captured', 'skipped_low_signal', 'failed', 'price_failures')},
+            'stale_prices': len(state.get('stale_price_indices', [])),
+            'price_exceptions': len(state.get('price_exception_indices', [])),
             'planning_pending': state.get('planning_pending', False),
             'processed_this_batch': processed, 'terminal_reason': state.get('terminal_reason')}
 
@@ -146,23 +148,28 @@ def run(*, compute=None, checkpoint=None, clock=None, wall_clock=None, cpu_clock
         while state['cursor'] < len(state['symbols']):
             ready = []
             for symbol in state['symbols'][state['cursor']:state['cursor'] + BATCH_SYMBOL_LIMIT]:
-                price_failed = False
+                price_issue = None
                 if state['refresh_prices']:
                     try:
                         price = compute.ensure_fresh_price_history(db, symbol,
                             expected_date=date.fromisoformat(state['expected_date']), lookback_days=state['price_lookback_days'])
-                        price_failed = bool(price.get('is_stale'))
+                        if price.get('is_stale'):
+                            price_issue = 'stale_price_indices'
                     except Exception:
                         db.rollback()
-                        price_failed = True
-                ready.append((symbol, price_failed))
+                        price_issue = 'price_exception_indices'
+                ready.append((symbol, price_issue))
                 if exhausted():
                     break
             # Finish the bounded group we refreshed even when HTTP used its budget.
             # Never compute the whole remaining population and then discard it.
             bundles = compute.get_confirmation_score_bundles_for_tickers(db, [s for s, _ in ready], lookback_days=state['lookback_days'])
-            for symbol, price_failed in ready:
-                state['price_failures'] += int(price_failed)
+            for symbol, price_issue in ready:
+                # Bind to the immutable ordered plan without logging provider
+                # payloads. Diagnostic indices never select or retry a symbol.
+                if price_issue:
+                    state['price_failures'] += 1
+                    state.setdefault(price_issue, []).append(state['cursor'])
                 bundle = bundles.get(symbol)
                 if not isinstance(bundle, dict):
                     state['failed'] += 1
