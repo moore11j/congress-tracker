@@ -17,6 +17,7 @@ from app.clients.direct_sources import DirectSourceClient, reviewed_issuer_docum
 from app.clients.senate_efd import SenateEfdClient
 from app.db import SessionLocal, engine
 from app.services.direct_feed_collection import SOURCES, collect_direct_feeds
+from app.services.sec_current_form4 import enabled as sec_intraday_enabled
 from app.services.direct_feed_store import dumps, ensure_direct_feed_schema, readiness_report
 
 
@@ -87,6 +88,7 @@ def main(argv=None):
     parser.add_argument("--senate-reports", type=Path, help="Reviewed official PTR URL/filing metadata JSON list")
     args = parser.parse_args(argv)
     recover_senate_window = args.start is None and args.end is None
+    sec_intraday = args.end is None and sec_intraday_enabled()
     if args.start is None:
         args.start = datetime.now(timezone.utc).date() - timedelta(days=7)
     if args.end is None:
@@ -146,7 +148,8 @@ def main(argv=None):
             result = collect_direct_feeds(db, DirectSourceClient(issuer_hosts=hosts, issuer_redirect_urls=redirect_urls, issuer_document_urls=document_urls), sources=sources,
                                          start=args.start, end=args.end, symbols=args.symbols, limit=args.limit,
                                          recheck_hours=args.recheck_hours, retry_failed=args.retry_failed, issuer_registry=registry, senate_reports=senate,
-                                         senate_client=senate_client, recover_senate_window=recover_senate_window)
+                                         senate_client=senate_client, recover_senate_window=recover_senate_window,
+                                         sec_intraday=sec_intraday)
             if held_sources:
                 result['held_sources'] = held_sources
             if backup_enabled:

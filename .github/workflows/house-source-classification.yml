@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'backend/app/services/direct_congress_worker.py'
+      - 'backend/app/jobs/publish_direct_congress.py'
+      - 'backend/tests/test_house_feed_incident.py'
       - 'backend/tests/test_house_common_stock_classification.py'
       - 'backend/tests/fixtures/house_common_stock/**'
       - '.github/workflows/house-source-classification.yml'
@@ -28,6 +30,7 @@ jobs:
         run: >-
           python -m pytest
           tests/test_house_common_stock_classification.py
+          tests/test_house_feed_incident.py
           tests/test_direct_congress_worker.py
           tests/test_direct_congress_repair.py
           tests/test_direct_congress_reconciliation.py

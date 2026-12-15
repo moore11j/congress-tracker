@@ -5,8 +5,10 @@ import json
 import re
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, or_
+from pypdf.errors import PdfReadError
+from sqlalchemy import case, func, select, or_
 
+from app.clients.direct_sources import DirectSourceError
 from app.models import Event, Filing, Member, Security, Transaction
 from app.services.direct_feed_store import DirectFeedDocument, DirectFeedRevision, dumps
 from app.services.direct_feed_worker import DirectFeedPublication
@@ -49,11 +51,23 @@ def _source_common_stock_proof(feed, row, security):
             'source_asset_type': row['asset_type_raw'], 'security_asset_class': security.asset_class}
 
 
+class MalformedCongressDocument(ValueError):
+    """The staged filing cannot be identified or its original cannot be verified."""
+
+
+class CongressMemberIdentityConflict(ValueError):
+    def __init__(self, reviewed, stored):
+        super().__init__('Existing member chamber/state conflicts with disclosed identity')
+        self.identity = {'bioguide_id': reviewed['bioguide_id'],
+                         'disclosed_chamber': reviewed['chamber'], 'disclosed_state': reviewed['state'],
+                         'stored_chamber': stored.chamber, 'stored_state': stored.state}
+
+
 def _context(db, url, member):
     state = filing_state(db, url)
     stored = db.scalar(select(Member).where(Member.bioguide_id == member['bioguide_id']))
     if stored and (stored.chamber != member['chamber'] or stored.state != member['state']):
-        raise ValueError('Existing member chamber/state conflicts with disclosed identity')
+        raise CongressMemberIdentityConflict(member, stored)
     if stored:
         rows = list(db.scalars(select(Event).where(Event.member_bioguide_id == stored.bioguide_id).order_by(Event.id).limit(20001)))
         trades = list(db.scalars(select(Transaction).where(Transaction.member_id == stored.id).order_by(Transaction.id).limit(20001)))
@@ -107,7 +121,11 @@ def _existing_treasury_bill_matches(event, row, member, transaction_id, filing_i
 
 
 def _project(db, document, metadata, raw, directory, boundary):
-    _, parsed, reasons = parse_document(document.feed, raw, metadata)
+    try:
+        _, parsed, reasons = parse_document(document.feed, raw, metadata)
+    except (DirectSourceError, PdfReadError) as error:
+        return {'status': 'held', 'reason': 'Verified original could not be parsed',
+                'code': 'source_parse_failed', 'parser_error': type(error).__name__}
     if reasons:
         return {'status': 'held', 'reasons': reasons}
     member_result = resolve_direct_member(metadata, document.feed.split('_')[0], directory)
@@ -128,7 +146,10 @@ def _project(db, document, metadata, raw, directory, boundary):
            or (r['asset_type_normalized'] == 'stock' and not r['ticker_normalized'])
            or (r['asset_type_normalized'] != 'stock' and r['ticker_normalized']) for r in rows):
         return {'status': 'held', 'reason': 'Instrument/action/amendment needs explicit publication handling'}
-    state, stored = _context(db, metadata['url'], member)
+    try:
+        state, stored = _context(db, metadata['url'], member)
+    except CongressMemberIdentityConflict as error:
+        return {'status': 'held', 'reason': str(error), 'code': 'member_identity_conflict', 'identity': error.identity}
     plan = reconcile_direct_congress(parsed, member, **{k: state[k] for k in ('filings', 'transactions', 'events', 'members', 'securities')})
     if plan['status'] == 'held':
         return plan
@@ -252,19 +273,33 @@ def publish_document(db, document_id, *, directory):
     # the lock. Source control remains the authority, never document status.
     feed = db.scalar(select(DirectFeedDocument.feed).where(DirectFeedDocument.id == document_id))
     if feed not in {'house_ptr', 'senate_ptr'}:
-        raise ValueError('No supported Congress source document')
+        raise MalformedCongressDocument('No supported Congress source document')
     with writer_transaction(db, feed, DIRECT_PROVIDERS[feed]) as control:
         document = db.scalar(select(DirectFeedDocument).where(DirectFeedDocument.id == document_id).with_for_update().execution_options(populate_existing=True))
-        if document.feed != feed:
-            raise ValueError('Staged feed changed')
-        metadata = json.loads(document.metadata_json)
+        if document is None or document.feed != feed:
+            raise MalformedCongressDocument('Staged feed changed')
+        try:
+            metadata = json.loads(document.metadata_json)
+        except (ValueError, TypeError) as error:
+            raise MalformedCongressDocument('Staged Congress metadata is unreadable') from error
+        if (not isinstance(metadata, dict) or
+                any(not isinstance(metadata.get(key), str) or not metadata[key] for key in
+                    ('url', 'filing_id', 'key', 'filing_date'))):
+            raise MalformedCongressDocument('Staged Congress metadata lacks its source identity')
+        if any(metadata.get(key) is not None and not isinstance(metadata[key], str) for key in
+               ('member_name', 'district', 'filer_type')):
+            raise MalformedCongressDocument('Staged Congress member metadata has invalid field types')
+        try:
+            date.fromisoformat(metadata['filing_date'])
+        except ValueError as error:
+            raise MalformedCongressDocument('Staged Congress filing date is invalid') from error
         identity = document_identity(metadata['url'])
         if not identity or identity[0] != feed.split('_')[0] or identity[-1] != metadata['filing_id'] or metadata['url'] != document.source_url or metadata['key'] != document.source_key:
-            raise ValueError('Staged Congress source identity differs')
+            raise MalformedCongressDocument('Staged Congress source identity differs')
         metadata_hash = _hash(metadata)
         revision = db.scalar(select(DirectFeedRevision).where(DirectFeedRevision.document_id == document.id, DirectFeedRevision.content_hash == document.content_hash))
         if revision is None or revision.source_bytes is None or hashlib.sha256(revision.source_bytes).hexdigest() != document.content_hash:
-            raise ValueError('Captured source bytes missing or changed')
+            raise MalformedCongressDocument('Captured source bytes missing or changed')
         receipt = db.scalar(select(DirectFeedPublication).where(DirectFeedPublication.document_id == document.id))
         if receipt:
             if receipt.source_hash != document.content_hash or receipt.metadata_hash != metadata_hash or receipt.publish_since != control.publish_since.isoformat():
@@ -288,9 +323,13 @@ def publish_document(db, document_id, *, directory):
         return report
 
 
-def publish_batch(db, *, feed, directory, limit=100, retry_held=False):
+def publish_batch(db, *, feed, directory, limit=100, retry_held=False, document_ids=None):
     if feed not in {'house_ptr', 'senate_ptr'} or not 1 <= limit <= 200:
         raise ValueError('Select a Congress feed and limit between 1 and 200')
+    if document_ids is not None and (feed != 'house_ptr' or retry_held or not 1 <= len(document_ids) <= min(limit, 9)
+            or any(type(identifier) is not int or identifier <= 0 for identifier in document_ids)
+            or len(set(document_ids)) != len(document_ids)):
+        raise ValueError('Select one to nine distinct House documents without held retries')
     if db.new or db.dirty or db.deleted:
         raise ValueError('Publisher session has unrelated pending changes')
     from app.services.feed_source_control import require_selected_source
@@ -300,9 +339,26 @@ def publish_batch(db, *, feed, directory, limit=100, retry_held=False):
         DirectFeedDocument.feed == feed, DirectFeedDocument.status == 'parsed')
     query = query.where(or_(DirectFeedPublication.id.is_(None), DirectFeedPublication.status == 'held')
         if retry_held else DirectFeedPublication.id.is_(None))
-    ids = list(db.scalars(query.order_by(DirectFeedDocument.id).limit(limit)))
+    if document_ids is not None:
+        query = query.where(DirectFeedDocument.id.in_(document_ids))
+    ordering = [DirectFeedDocument.id]
+    if retry_held:
+        # New filings have never been attempted. Rotate retained holds by last attempt.
+        ordering = [case((DirectFeedPublication.id.is_(None), 0), else_=1),
+                    func.coalesce(DirectFeedPublication.updated_at, DirectFeedDocument.first_seen_at),
+                    DirectFeedDocument.id]
+    ids = list(db.scalars(query.order_by(*ordering).limit(limit)))
     db.rollback()
-    results = [{'document_id': identifier, **publish_document(db, identifier, directory=directory)} for identifier in ids]
-    return {'status': 'partial' if any(r['status'] == 'held' for r in results) else 'ok',
-            'processed': len(results), 'inserted_events': sum(r.get('inserted_events', 0) for r in results),
+    results = []
+    for identifier in ids:
+        try:
+            result = publish_document(db, identifier, directory=directory)
+        except MalformedCongressDocument as error:
+            db.rollback()
+            # Do not create a publication receipt for unverified identity or bytes.
+            result = {'status': 'held', 'reason': str(error), 'code': 'unverified_staged_document'}
+        results.append({'document_id': identifier, **result})
+    skipped = sorted(set(document_ids or ()) - {row['document_id'] for row in results})
+    return {'status': 'partial' if skipped or any(r['status'] == 'held' for r in results) else 'ok',
+            'unselected_document_ids': skipped, 'processed': len(results), 'inserted_events': sum(r.get('inserted_events', 0) for r in results),
             'results': results, 'email_deliveries': 0}

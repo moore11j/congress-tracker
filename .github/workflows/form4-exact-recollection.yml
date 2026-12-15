@@ -4,6 +4,12 @@ on:
     paths:
       - 'backend/app/services/sec_form4_recollection.py'
       - 'backend/app/services/direct_feed_collection.py'
+      - 'backend/app/services/sec_current_form4.py'
+      - 'backend/app/services/direct_feed_worker.py'
+      - 'backend/app/clients/direct_sources.py'
+      - 'backend/app/jobs/collect_direct_feeds.py'
+      - 'backend/tests/test_sec_current_form4.py'
+      - 'backend/tests/fixtures/sec_current_dec7/**'
       - 'backend/tests/test_form4_exact_recollection.py'
       - 'backend/tests/test_direct_source_http_connections.py'
       - '.github/workflows/form4-exact-recollection.yml'
@@ -29,6 +35,7 @@ jobs:
         run: >-
           python -m pytest
           tests/test_form4_exact_recollection.py
+          tests/test_sec_current_form4.py
           tests/test_direct_source_http_connections.py
           tests/test_issuer_collection_fairness.py
           tests/test_house_scan_quarantine.py

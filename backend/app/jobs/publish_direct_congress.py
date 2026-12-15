@@ -19,7 +19,10 @@ def main(argv=None):
     parser.add_argument('--directory-sha256', required=True)
     parser.add_argument('--limit', type=int, default=100)
     parser.add_argument('--retry-held', action='store_true')
+    parser.add_argument('--document-id', type=int, action='append', help='Exact unprocessed House IDs only, up to nine')
     args = parser.parse_args(argv)
+    if args.document_id and (args.feed != 'house_ptr' or args.retry_held):
+        parser.error('--document-id requires House with held retries off')
     if os.getenv('DIRECT_CONGRESS_PUBLICATION_ENABLED', 'false').strip().lower() != 'true':
         print(dumps({'status': 'disabled'})); return
     guard = check_background_job_guard('direct-congress-publication')
@@ -47,7 +50,8 @@ def main(argv=None):
         raise ValueError('Congress directory is not a bounded person list')
     try:
         with SessionLocal() as db:
-            result = publisher(db, feed=args.feed, directory=directory, limit=limit, retry_held=args.retry_held)
+            target = {'document_ids': args.document_id} if args.document_id else {}
+            result = publisher(db, feed=args.feed, directory=directory, limit=limit, retry_held=args.retry_held, **target)
     except (FeedSourceMismatch, FeedWriterBusy) as exc:
         print(dumps({'status': 'skipped', 'reason': type(exc).__name__})); return
     print(dumps(result))

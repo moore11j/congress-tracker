@@ -3,8 +3,8 @@
   "files": {
     "index-2027.json": {
       "url": "https://investor.nvidia.com/feed/FinancialReport.svc/GetFinancialReportList?LanguageId=1&reportTypes=First+Quarter%7CSecond+Quarter%7CThird+Quarter%7CFourth+Quarter%7C&reportSubType=First+Quarter&reportSubType=Second+Quarter&reportSubType=Third+Quarter&reportSubType=Fourth+Quarter&reportSubType=&reportSubTypeList=First+Quarter&reportSubTypeList=Second+Quarter&reportSubTypeList=Third+Quarter&reportSubTypeList=Fourth+Quarter&reportSubTypeList=&pageSize=10&pageNumber=0&tagList=&includeTags=true&year=2027&excludeSelection=1",
-      "bytes": 12984,
-      "sha256": "7338957bd7779937064a41af161cb66e3ddd5dcc841bb6c61f788c99c33d045b",
+      "bytes": 13506,
+      "sha256": "e2411c3faaa594930920d1f1499bbe0b942d495f70d5fac95e37540ea00e99c3",
       "observed_at": "2026-11-25T07:17:27.947316+00:00"
     },
     "index-2026.json": {
@@ -24,7 +24,7 @@
         "published_at": "2026-08-26",
         "source_sha256": "a8be2bac4fd08ca18fc4bccbb165cd48237166ac5b4e211e779fc9f89ee35e16",
         "text_sha256": "8f0482ec48d776b1149b9e75a41dcd53fa3b6b947f7ea74b2c1abd74b2659e1d",
-        "complete_output_sha256": "370cc3c01fa924cfa4044351690b59bb2456d7efda3b32c5761cdb587d978476",
+        "complete_output_sha256": "8abfe0872db8f5c6ad5af9649205d61e62fce8a312de16e9793c495b0ad0af59",
         "chars": 62532
       }
     },
@@ -39,7 +39,7 @@
         "published_at": "2026-05-20",
         "source_sha256": "bc270227348dd3ddb8bebe9f025d82afb83394916922d9c98160180754f32eb4",
         "text_sha256": "c9b81397b85a2f8c3eb7cfc3c68bc50f75f7b69dbfac493fd485c66880b16f5b",
-        "complete_output_sha256": "af535fc786812b9ec438121381647473f536d6ba200dbac517578a28c893c24b",
+        "complete_output_sha256": "828b79ea469b4502c4dd0cbd299b69c8b8e5f1f447aac1557cf8a2f8953fb572",
         "chars": 62282
       }
     },
@@ -114,7 +114,7 @@
         "published_at": "2026-11-17",
         "source_sha256": "d17775053bbe08d5d03acbc56ffb9d4212d60fd9080d821c1f9e75a28c2413e3",
         "text_sha256": "9d7a0c0292a2ad6733895a8c397e4e8659357cca957a49a192be27737085396a",
-        "complete_output_sha256": "27d0f5d509ca0d61f7ff998825864c0af21e697b756a52227afb5e22e36ed7e0",
+        "complete_output_sha256": "0dee9553c36a2274b77a818099c7e7bf8a8212841f3fb17bd3683a903e13e480",
         "chars": 46206
       }
     }
@@ -144,5 +144,10 @@
     "source_sha256": "a8be2bac4fd08ca18fc4bccbb165cd48237166ac5b4e211e779fc9f89ee35e16",
     "complete_output_sha256": "5bee6d0038fc88649bbcbeaaad36f188dee75a66022a5baefc93ab43dcc8dea4",
     "text_sha256": "8f0482ec48d776b1149b9e75a41dcd53fa3b6b947f7ea74b2c1abd74b2659e1d"
+  },
+  "index_refresh": {
+    "observed_at": "2026-12-15T04:03:00Z",
+    "previous_2027_sha256": "7338957bd7779937064a41af161cb66e3ddd5dcc841bb6c61f788c99c33d045b",
+    "reason": "Current issuer index changed; all seven transcript identities, URLs, dates, PDF/text and QA content unchanged. Rebind output hashes only to current source-page hash. Static Q2 baseline unchanged."
   }
 }
