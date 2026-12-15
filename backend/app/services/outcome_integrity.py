@@ -48,7 +48,10 @@ def market_open_at(day: date) -> datetime:
 
 
 def market_close_at(day: date) -> datetime:
-    return datetime.combine(day, time(16, 0), tzinfo=MARKET_TZ).astimezone(UTC)
+    # NYSE published equity early closes within the live 2026 ledger.
+    # https://www.nyse.com/trade/hours-calendars
+    hour = 13 if day in {date(2026, 11, 27), date(2026, 12, 24)} else 16
+    return datetime.combine(day, time(hour, 0), tzinfo=MARKET_TZ).astimezone(UTC)
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -67,6 +70,11 @@ def adjusted_price(row: PriceCache | None, kind: str) -> Decimal | None:
     value = _decimal(raw_value)
     if value is None:
         return None
+    # reconstruct_adjusted_price_bars already scales O/H/L. A subsequent
+    # compatible close-only write may relabel massive+corporate_actions as massive.
+    if (row.adjustment_status == "split_adjusted_price_return"
+            and (str(row.price_source).endswith("+corporate_actions") or row.price_source == "massive")):
+        return value
     adjusted = _decimal(row.adjusted_close)
     raw_close = _decimal(row.raw_close)
     if adjusted is not None and raw_close is not None and adjusted > 0 and raw_close > 0:
@@ -83,20 +91,20 @@ def _canonical_price_basis(row: PriceCache | None) -> bool:
     return row is not None and row.adjustment_status == "split_adjusted_price_return"
 
 
-def _first_price_row(db: Session, symbol: str, start_day: date, *, strict: bool = False) -> PriceCache | None:
-    comparison = PriceCache.date > start_day.isoformat() if strict else PriceCache.date >= start_day.isoformat()
-    return db.execute(
-        select(PriceCache)
-        .where(_valid_price_cache_date_clause(), PriceCache.symbol == symbol.strip().upper(), comparison)
-        .order_by(PriceCache.date.asc())
-        .limit(1)
-    ).scalar_one_or_none()
+def executable_session(qualifying_at: datetime) -> date:
+    local = as_utc(qualifying_at).astimezone(MARKET_TZ)
+    day = local.date()
+    if local.time() >= time(9, 30):
+        day += timedelta(days=1)
+    while not is_market_trading_day(day):
+        day += timedelta(days=1)
+    return day
 
 
 def canonical_entry_session_row(db: Session, snapshot: ConfirmationScoreSnapshot) -> PriceCache | None:
-    local = qualifying_event_at(snapshot).astimezone(MARKET_TZ)
-    strict = local.timetz().replace(tzinfo=None) >= time(9, 30)
-    return _first_price_row(db, snapshot.ticker_at_time, local.date(), strict=strict)
+    day = executable_session(qualifying_event_at(snapshot))
+    # Missing evidence on the executable day cannot move the historical entry.
+    return db.get(PriceCache, {"symbol": snapshot.ticker_at_time.strip().upper(), "date": day.isoformat()})
 
 
 def regular_session_price(row: PriceCache | None, kind: str) -> Decimal | None:
@@ -282,6 +290,21 @@ def _return_pct(start: Decimal, end: Decimal) -> Decimal:
     return ((end / start) - Decimal("1")) * Decimal("100")
 
 
+def entry_basis_conflicts(entry: OutcomeEntry, stock: PriceCache | None, spy: PriceCache | None) -> bool:
+    """A later split can rebase cached prices while the recorded open stays frozen."""
+    if entry.entry_session_date != executable_session(entry.qualifying_event_at):
+        return True
+    for row, price in ((stock, entry.entry_price), (spy, entry.benchmark_entry_price)):
+        if not _canonical_price_basis(row):
+            continue
+        current = regular_session_price(row, "open")
+        original = _decimal(price)
+        if current is not None and original is not None:
+            if abs(current - original) > max(Decimal("0.000001"), abs(original) * Decimal("0.000001")):
+                return True
+    return False
+
+
 def materialize_outcome_horizons(
     db: Session,
     entry: OutcomeEntry,
@@ -295,6 +318,7 @@ def materialize_outcome_horizons(
     entry_price = _decimal(entry.entry_price)
     benchmark_entry = _decimal(entry.benchmark_entry_price)
     assert entry_price is not None and benchmark_entry is not None
+    basis_conflict = None
     for horizon_days in OUTCOME_HORIZONS:
         existing = (
             next((row for row in existing_observations if row.horizon_days == horizon_days), None)
@@ -321,14 +345,21 @@ def materialize_outcome_horizons(
         if session_day > today:
             continue
 
-        def price_row(symbol: str) -> PriceCache | None:
-            key = (symbol, session_day.isoformat())
+        def price_row(symbol: str, day: date) -> PriceCache | None:
+            key = (symbol, day.isoformat())
             if price_rows_by_key is not None:
                 return price_rows_by_key.get(key)
             return db.get(PriceCache, {"symbol": key[0], "date": key[1]})
 
-        benchmark_row = price_row(entry.benchmark_symbol)
-        security_row = price_row(entry.ticker_at_time)
+        if basis_conflict is None:
+            basis_conflict = entry_basis_conflicts(
+                entry, price_row(entry.ticker_at_time, entry.entry_session_date),
+                price_row(entry.benchmark_symbol, entry.entry_session_date),
+            )
+        if basis_conflict:
+            continue
+        benchmark_row = price_row(entry.benchmark_symbol, session_day)
+        security_row = price_row(entry.ticker_at_time, session_day)
         security_price = regular_session_price(security_row, "close")
         benchmark_price = regular_session_price(benchmark_row, "close")
         if (
@@ -338,6 +369,8 @@ def materialize_outcome_horizons(
             or not _canonical_price_basis(benchmark_row)
             or security_price is None
             or benchmark_price is None
+            or security_price <= 0
+            or benchmark_price <= 0
         ):
             continue
         security_return = _return_pct(entry_price, security_price)
@@ -392,7 +425,7 @@ def materialize_cached_outcome_horizons(db: Session, *, as_of: date) -> dict[str
     )]
     if not due_entries:
         return {"entries_checked": 0, "observations_created": 0}
-    # Only exact target sessions can contribute an observation. A broad date
+    # Only entry and exact target sessions are needed. A broad date
     # window loads years of unrelated prices for older entries on every run.
     # Resolve the same calendar rule as materialize_outcome_horizons; do not
     # substitute a later cached session when the authoritative target is absent.
@@ -413,8 +446,9 @@ def materialize_cached_outcome_horizons(db: Session, *, as_of: date) -> dict[str
                     session_day += timedelta(days=1)
                 session_by_target[target] = session_day
             if session_day <= as_of:
-                needed_keys.update((symbol, session_day.isoformat())
-                                   for symbol in (entry.ticker_at_time, entry.benchmark_symbol))
+                needed_keys.update((symbol, day.isoformat())
+                                   for symbol in (entry.ticker_at_time, entry.benchmark_symbol)
+                                   for day in (entry.entry_session_date, session_day))
     prices_by_key: dict[tuple[str, str], PriceCache] = {}
     ordered_keys = sorted(needed_keys)
     # Composite primary-key lookups; each statement stays under SQLite's older
@@ -505,6 +539,9 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
         .order_by(PriceCache.date.asc())
     ).scalars().all()
     security_by_day = {_price_day(row): row for row in security_rows}
+    benchmark_open = next((row for row in benchmark_rows if _price_day(row) == entry.entry_session_date), None)
+    if entry_basis_conflicts(entry, security_by_day.get(entry.entry_session_date), benchmark_open):
+        return None
     entry_price = _decimal(entry.entry_price)
     benchmark_entry = _decimal(entry.benchmark_entry_price)
     if entry_price is None or benchmark_entry is None:
@@ -519,8 +556,15 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
             "excess_return_pct": 0.0,
         }
     ]
+    official_endpoint = (observation is not None
+                         and observation.security_price_source.startswith("official-session:")
+                         and observation.benchmark_price_source.startswith("official-session:"))
     for benchmark_row in benchmark_rows:
         day = _price_day(benchmark_row)
+        if official_endpoint and day == end_day:
+            continue
+        if not is_market_trading_day(day):
+            continue
         security_row = security_by_day.get(day)
         security_close = regular_session_price(security_row, "close")
         benchmark_close = regular_session_price(benchmark_row, "close")
@@ -538,6 +582,17 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
                 "excess_return_pct": float(security_return - benchmark_return),
             }
         )
+    # A reviewed supplement never changes the shared chart cache. Use the
+    # frozen endpoint exactly once even when the daily provider has no row.
+    if official_endpoint:
+        points.append({
+            "date": as_utc(observation.security_price_at).isoformat(),
+            "session_date": end_day.isoformat(),
+            "price_type": "official_close",
+            "security_return_pct": observation.security_return_pct,
+            "benchmark_return_pct": observation.benchmark_return_pct,
+            "excess_return_pct": observation.excess_return_pct,
+        })
     return {
         "snapshot_id": snapshot_id,
         "symbol": entry.ticker_at_time,

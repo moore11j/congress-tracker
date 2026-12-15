@@ -38,10 +38,11 @@ from app.services.cross_source_divergence import (
     build_cross_source_divergence,
 )
 from app.services.massive_session_dates import daily_bar_available_at
-from app.services.price_lookup import _valid_price_cache_date_clause
+from app.services.price_lookup import _valid_price_cache_date_clause, is_market_trading_day
 from app.services.outcome_integrity import (
     MARKET_TZ,
-    adjusted_price,
+    entry_basis_conflicts,
+    regular_session_price,
     canonical_outcome_payload,
     market_close_at,
     materialize_outcome_entry,
@@ -1404,11 +1405,15 @@ def _current_marks_for_events(
             for row_date in security_by_day.keys() & spy_by_day.keys()
             if row_date >= entry.entry_session_date
         ]
+        if entry_basis_conflicts(entry, security_by_day.get(entry.entry_session_date), spy_by_day.get(entry.entry_session_date)):
+            continue
         if snapshot is None or not common_days:
             continue
         mark_date = max(common_days)
-        security_close = adjusted_price(security_by_day[mark_date], "close")
-        spy_close = adjusted_price(spy_by_day[mark_date], "close")
+        if not is_market_trading_day(mark_date):
+            continue
+        security_close = regular_session_price(security_by_day[mark_date], "close")
+        spy_close = regular_session_price(spy_by_day[mark_date], "close")
         raw_return = _price_return_pct(entry.entry_price, float(security_close) if security_close is not None else None)
         spy_return = _price_return_pct(entry.benchmark_entry_price, float(spy_close) if spy_close is not None else None)
         if raw_return is None or spy_return is None:

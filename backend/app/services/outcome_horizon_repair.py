@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from app.models import ConfirmationScoreSnapshot, OutcomeEntry, OutcomeHorizonObservation, PriceCache, TickerContextBundleCache
 from app.services.outcome_integrity import OUTCOME_HORIZONS, materialize_cached_outcome_horizons, materialize_outcome_horizons
 from app.services.outcome_ledger import _project_directional_outcome_events
+from app.clients.massive_stocks import selected as massive_selected
+from app.services.massive_session_dates import NEW_DAILY_CONTRACT
 from app.services.price_lookup import hydrate_split_adjusted_ohlc, is_market_trading_day
 
 logger = logging.getLogger(__name__)
@@ -62,7 +64,9 @@ def _repair_public_outcome_horizons(db: Session, *, as_of: date, max_seconds: fl
     work = defaultdict(list)
     targets = defaultdict(list)
     benchmarks = defaultdict(list)
-    due_count = 0
+    due_count = held = 0
+    due_symbols = set()
+    massive = massive_selected()
     for event in events:
         entry = entries.get(event.snapshot.id)
         if entry is None:
@@ -80,11 +84,20 @@ def _repair_public_outcome_horizons(db: Session, *, as_of: date, max_seconds: fl
         if not due:
             continue
         due_count += len(due)
+        due_symbols.add(entry.ticker_at_time)
+        if massive:
+            # Repeating the same daily aggregate cannot prove an official
+            # session. Keep these pairs due and spend the budget on others.
+            held += sum(day >= NEW_DAILY_CONTRACT for day in due)
+            due = [day for day in due if day < NEW_DAILY_CONTRACT]
+            if not due:
+                continue
         work[entry.ticker_at_time].append(entry)
         targets[entry.ticker_at_time].extend(due)
         benchmarks[entry.benchmark_symbol].extend(due)
 
-    result = {"due_observations": due_count, "due_symbols": len(work), "attempted_symbols": 0,
+    result = {"due_observations": due_count, "due_symbols": len(due_symbols), "attempted_symbols": 0,
+              "official_session_required": held,
               "observations_created": cached["observations_created"], "price_points": 0, "failures": []}
     if not work:
         return result
@@ -119,7 +132,8 @@ def _repair_public_outcome_horizons(db: Session, *, as_of: date, max_seconds: fl
             price_symbols = {symbol} | {entry.benchmark_symbol for entry in work[symbol]}
             prices = db.scalars(select(PriceCache).where(
                 PriceCache.symbol.in_(price_symbols),
-                PriceCache.date.in_({day.isoformat() for day in days}),
+                PriceCache.date.in_({day.isoformat() for day in days}
+                                    | {entry.entry_session_date.isoformat() for entry in work[symbol]}),
             ).execution_options(populate_existing=True)).all()
             prices_by_key = {(row.symbol, row.date): row for row in prices}
             # Grade immediately after hydration, before another cache writer can

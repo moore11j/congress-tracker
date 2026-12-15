@@ -692,3 +692,50 @@ def test_average_excess_return_is_security_minus_spy():
         db.commit()
         summary = outcome_ledger_summary(db, horizon="7D")
         assert summary["average_directional_excess_return"] == 6.0
+
+
+@pytest.mark.parametrize("source", ["massive", "massive+corporate_actions", "fmp:historical-price-eod/full+corporate_actions"])
+@pytest.mark.parametrize("factor", [150, 0.5])
+def test_cached_reconstruction_does_not_apply_split_twice(source, factor):
+    from app.services.outcome_integrity import adjusted_price
+    row = _bar("SPLT", date(2026, 10, 6), 2 * factor, 3 * factor)
+    row.raw_close = 3
+    row.price_source = source
+    assert [adjusted_price(row, k) for k in ("open", "high", "low", "close")] == [
+        Decimal(str(x * factor)) for x in (2, 3, 2, 3)]
+
+
+def test_absent_open_cannot_shift_to_a_later_cached_day():
+    assert _entry_for(datetime(2026, 1, 5, 13, tzinfo=UTC), date(2026, 1, 6), date(2026, 1, 7)) is None
+
+
+def test_cached_sunday_open_is_ignored():
+    entry = _entry_for(datetime(2026, 1, 4, 13, tzinfo=UTC), date(2026, 1, 4), date(2026, 1, 5))
+    assert entry and entry.entry_session_date == date(2026, 1, 5)
+
+
+def test_2026_early_close_times():
+    from app.services.outcome_integrity import market_close_at
+    assert market_close_at(date(2026, 11, 27)).hour == 18
+    assert market_close_at(date(2026, 12, 24)).hour == 18
+    assert market_close_at(date(2026, 11, 30)).hour == 21
+
+
+
+@pytest.mark.parametrize("changed", ["CRM", "SPY"])
+def test_conflicting_adjusted_open_holds_new_grades_and_keeps_prior_history(changed):
+    with Session(_engine()) as db:
+        day = date(2026, 10, 6)
+        for offset in (0, 7, 30):
+            db.add_all([_bar("CRM", day + timedelta(days=offset), .024),
+                        _bar("SPY", day + timedelta(days=offset), 500)])
+        db.flush()
+        snap = _snapshot(db, datetime(2026, 10, 6, 12, tzinfo=UTC))
+        entry = materialize_outcome_entry(db, snap)
+        original = materialize_outcome_horizons(db, entry, as_of=day + timedelta(days=7))[0]
+        db.get(PriceCache, (changed, day.isoformat())).open_price *= 150
+        db.flush()
+        due = day + timedelta(days=30)
+        assert materialize_cached_outcome_horizons(db, as_of=due)["observations_created"] == 0
+        assert materialize_outcome_horizons(db, entry, as_of=due) == [original]
+        assert original.security_return_pct == 0 and entry.entry_price == .024

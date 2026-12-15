@@ -4,6 +4,13 @@ on:
     paths:
       - "backend/app/ingest_run.py"
       - "backend/app/services/outcome_horizon_repair.py"
+      - "backend/app/services/outcome_integrity.py"
+      - "backend/app/services/outcome_ledger.py"
+      - "backend/app/services/outcome_session_reconciliation.py"
+      - "backend/app/jobs/hydrate_outcomes_batch.py"
+      - "backend/tests/test_outcome_session_reconciliation.py"
+      - "backend/tests/test_outcome_horizon_price_reads.py"
+      - "backend/tests/test_outcome_hydration_continuation.py"
       - "backend/tests/test_outcome_hydrator_memory.py"
       - "backend/tests/test_outcome_integrity.py"
       - ".github/workflows/outcome-memory-regression.yml"
@@ -26,7 +33,7 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - run: python -m pip install -r backend/requirements.txt pytest
       - working-directory: backend
-        run: python -m pytest tests/test_outcome_integrity.py tests/test_outcome_hydrator_memory.py tests/test_outcome_hydration_continuation.py tests/test_daily_outcome_repair.py tests/test_ingest_run.py -q --disable-warnings --junitxml=outcome-memory.xml
+        run: python -m pytest tests/test_outcome_session_reconciliation.py tests/test_outcome_horizon_price_reads.py tests/test_outcome_integrity.py tests/test_outcome_hydrator_memory.py tests/test_outcome_hydration_continuation.py tests/test_daily_outcome_repair.py tests/test_ingest_run.py -q --disable-warnings --junitxml=outcome-memory.xml
       - if: always()
         uses: actions/upload-artifact@v4
         with:
