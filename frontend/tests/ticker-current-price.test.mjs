@@ -39,7 +39,7 @@ test("today's delayed quote replaces yesterday's completed close without changin
 
 test("rendered mobile header uses current price and separates daily volume date", () => {
   const { TickerPriceHeader } = moduleAt("components/ticker/TickerPriceHeader.tsx", {
-    "@/lib/api": {}, "@/lib/tickerHeaderPrice": helpers,
+    "@/lib/api": {}, "@/lib/tickerHeaderPrice": { ...helpers, tickerHeaderPrice: (...args) => helpers.tickerHeaderPrice(...args, now) },
   });
   const html = renderToStaticMarkup(React.createElement(TickerPriceHeader, { symbol: "NBIS", daily,
     initialQuote: { ...quote, change_percent: quote.day_change_pct, stale: false } }));
@@ -168,4 +168,31 @@ test("timeout/unmount abort and late response cannot update an unmounted ticker"
   view.unmount();
   view.calls[0].resolve(quote); await settle();
   assert.equal(view.state().quote, null);
+});
+
+test("retained NBIS false freshness flag expires independently of page preparation", () => {
+  const retained = { ...quote, current_price: 84.8, as_of: "2026-12-14T02:02:00Z", is_stale: false };
+  const original = JSON.stringify(retained);
+  const observedAt = Date.parse("2026-12-14T03:30:32Z");
+  const result = helpers.tickerHeaderPrice("NBIS", retained, { date: "2026-12-11", price: 85 }, false, observedAt);
+  assert.equal(result.price, 84.8);
+  assert.equal(result.stale, true);
+  assert.equal(result.label, "Last available quote");
+  assert.equal(result.changePercent, null);
+  assert.match(result.observed, /Dec 13, 2026.*9:02 PM EST/);
+  assert.equal(JSON.stringify(retained), original);
+});
+
+for (const [age, stale] of [[1800000, false], [1800001, true], [5312000, true]]) {
+  test(`observation-age boundary ${age}ms is evaluated at render time`, () => {
+    const result = helpers.tickerHeaderPrice("NBIS", quote, daily, false, Date.parse(quote.as_of) + age);
+    assert.equal(result.stale, stale);
+    assert.equal(result.price, quote.current_price);
+  });
+}
+
+test("elapsed age does not relabel a completed daily close as a live quote", () => {
+  const result = helpers.tickerHeaderPrice("NBIS", { ...quote, price_kind: "daily_close", as_of: "2026-11-20T00:00:00Z" }, daily, false, now + 86400000);
+  assert.equal(result.label, "Daily close");
+  assert.equal(result.stale, false);
 });
