@@ -13,11 +13,12 @@ import json
 from pathlib import Path
 
 from sqlalchemy import BigInteger, DateTime, LargeBinary, Text, func, literal, literal_column, select, text
-from sqlalchemy.orm import Mapped, mapped_column, undefer
+from sqlalchemy.orm import Mapped, mapped_column, undefer, aliased
 
 from app.db import Base
 from app.services.direct_feed_store import DirectFeedDocument as Document, DirectFeedRevision as Revision
 from app.services.direct_13f_evidence import VerifiedPeerRecord, verified_peer_records
+from app.services.direct_13f_compatibility import compatible_parse
 
 PAGE_SIZE = 250
 CHUNK_DOCUMENTS = 25
@@ -76,7 +77,6 @@ def _inventory(db, *, after=0, checkpoint=lambda: None, with_payloads=False, des
     postgres = db.bind.dialect.name == 'postgresql'
     token = (literal_column("direct_feed_revisions.xmin::text || ':' || direct_feed_revisions.ctid::text || ':' || direct_feed_revisions.tableoid::text")
              if postgres else literal('sqlite'))
-    raw = literal(None) if postgres else Revision.source_bytes
     # Cursor advancement never consumes payload_size. PostgreSQL length(text)
     # can decompress every TOAST value simply to count characters. Only the
     # evidence reader needs encoded bytes, and only for its bounded loads.
@@ -86,15 +86,20 @@ def _inventory(db, *, after=0, checkpoint=lambda: None, with_payloads=False, des
                         else func.length(Prepared13FParse.payload_json.cast(LargeBinary)))
     while True:
         checkpoint()
-        rows = db.execute(select(Document.id, Document.metadata_json, Document.source_key,
-            Document.source_url, Document.content_hash, Revision.id.label('revision_id'),
+        # Limit the document side before touching revision and preparation
+        # tables. Keep the same keyset order across gaps in the shared feed.
+        where_id = (Document.id < after if after else literal(True)) if descending else Document.id > after
+        page = aliased(Document, select(Document.id, Document.metadata_json, Document.source_key,
+            Document.source_url, Document.content_hash).where(
+                Document.feed == 'sec_13f', Document.status == 'parsed', where_id)
+            .order_by(Document.id.desc() if descending else Document.id).limit(PAGE_SIZE).subquery())
+        rows = db.execute(select(page.id, page.metadata_json, page.source_key,
+            page.source_url, page.content_hash, Revision.id.label('revision_id'),
             func.length(Revision.source_bytes).label('size'), token.label('token'),
-            raw.label('raw'), payload_size.label('payload_size'), Prepared13FParse).outerjoin(Revision,
-                (Revision.document_id == Document.id) & (Revision.content_hash == Document.content_hash))
-            .outerjoin(Prepared13FParse, Prepared13FParse.document_id == Document.id)
-            .where(Document.feed == 'sec_13f', Document.status == 'parsed',
-                   (Document.id < after if after else literal(True)) if descending else Document.id > after)
-            .order_by(Document.id.desc() if descending else Document.id).limit(PAGE_SIZE)
+            payload_size.label('payload_size'), Prepared13FParse).outerjoin(Revision,
+                (Revision.document_id == page.id) & (Revision.content_hash == page.content_hash))
+            .outerjoin(Prepared13FParse, Prepared13FParse.document_id == page.id)
+            .order_by(page.id.desc() if descending else page.id)
             .execution_options(populate_existing=True)).all()
         if not rows:
             return
@@ -124,7 +129,10 @@ def _inventory(db, *, after=0, checkpoint=lambda: None, with_payloads=False, des
             document = dict(feed='sec_13f', metadata=metadata, content_hash=row.content_hash)
             from app.services.direct_13f_evidence import _identity_key
             identity = _identity_key(document)
-            version = row.token if postgres else hashlib.sha256(row.raw).hexdigest()
+            # SQLite has no row-version token. Hash one original at a time
+            # instead of retaining up to 250 full originals on a page.
+            version = row.token if postgres else hashlib.sha256(db.scalar(
+                select(Revision.source_bytes).where(Revision.id == row.revision_id))).hexdigest()
             yield dict(id=row.id, revision_id=row.revision_id, size=row.size,
                        document=document, identity=identity, token=version,
                        cached=row.Prepared13FParse)
@@ -135,7 +143,7 @@ def _inventory(db, *, after=0, checkpoint=lambda: None, with_payloads=False, des
 
 def _current(row, version, xid):
     cached = row['cached']
-    return (cached is not None and cached.parser_version == version
+    return (cached is not None and compatible_parse(cached.parser_version, version)
             and cached.revision_id == row['revision_id'] and cached.source_identity == row['identity']
             and cached.source_token == row['token'] and 0 <= xid - cached.verified_xid < MAX_XID_AGE)
 
@@ -198,7 +206,7 @@ def advance_preparation(db, *, max_documents=CHUNK_DOCUMENTS, max_bytes=CHUNK_BY
         if raw is None or len(raw) != row['size'] or hashlib.sha256(raw).hexdigest() != row['document']['content_hash']:
             raise ValueError('Staged comparison checksum changed')
         cached = row['cached']
-        if cached is not None and cached.source_identity == row['identity'] and cached.parser_version == version:
+        if cached is not None and cached.source_identity == row['identity'] and compatible_parse(cached.parser_version, version):
             record = _decode(cached, row)
             reused += 1
         else:

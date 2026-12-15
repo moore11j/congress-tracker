@@ -554,3 +554,28 @@ def test_postgres_inventory_avoids_unused_toast_and_limits_encoded_bytes(pg, mon
             assert any("octet_length(prepared_13f_parses.payload_json)" in sql for sql in queries)
         finally:
             event.remove(pg, "before_cursor_execute", capture)
+
+
+def test_pinned_inventory_reader_reuses_old_parses_without_relabelling(pg, monkeypatch):
+    from app.services.direct_13f_compatibility import PREVIOUS, BOUNDED_READER, compatible_parse
+    assert preparation.parser_version() == BOUNDED_READER
+    assert not compatible_parse(PREVIOUS, "future")
+    assert not compatible_parse(BOUNDED_READER, PREVIOUS)
+    assert not compatible_parse("other", BOUNDED_READER)
+    monkeypatch.setattr(preparation, "PAGE_SIZE", 1)
+    with Session(pg) as db:
+        with patch.object(preparation, "parser_version", return_value=PREVIOUS):
+            first = stage(db, pair()[0])
+            warm(db)
+            legacy = preparation.preparation_fingerprint(db)
+        assert preparation.preparation_fingerprint(db)["sha256"] == legacy["sha256"]
+        stage(db, pair()[1])
+        result = preparation.advance_preparation(db)
+        db.commit()
+        assert result["parsed"] == result["processed"] == 1
+        assert db.get(preparation.Prepared13FParse, first).parser_version == PREVIOUS
+        assert len(list(preparation.prepared_records(db))) == 2
+        db.get(preparation.Prepared13FParse, first).payload_json = "null"
+        db.commit()
+        with pytest.raises(ValueError, match="checksum"):
+            list(preparation.prepared_records(db))

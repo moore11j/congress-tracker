@@ -114,6 +114,18 @@ def monitor(child, *, deadline, stop_requested, heartbeat, probe=health,
     return None
 
 
+def child_diagnostic(path, exit_code):
+    """Keep enough evidence to distinguish CPU exits from receipt failures.
+
+    Never retain arbitrary child output, which can include database details.
+    This does not retry a batch or weaken any existing stop condition.
+    """
+    size = path.stat().st_size
+    return {'exit_code': exit_code, 'output_bytes': size,
+        'reason': 'cpu_limit' if exit_code == -24 else 'child_exit' if exit_code not in (0, 1)
+            else 'output_limit' if size > 1_000_000 else 'receipt_requires_validation'}
+
+
 def result_from_output(path, exit_code):
     if exit_code not in (0, 1) or path.stat().st_size > 1_000_000:
         raise ValueError('Publisher failed; inspect before another batch')
@@ -162,6 +174,13 @@ class Journal:
             (self.kind, json.dumps(state))).fetchone()
         if row is None:
             raise RuntimeError('Run ID already exists; reconcile without relaunch')
+
+    def source_collection_active(self):
+        # Observe only: never take or terminate the source collector's lock.
+        return bool(self.db.execute("""SELECT EXISTS (
+            SELECT 1 FROM pg_locks WHERE locktype='advisory' AND granted
+            AND classid=0 AND objid=84193647 AND objsubid=1
+            AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))""").fetchone()[0])
 
     def save(self, state):
         if self.db.execute('''UPDATE insights_snapshots SET payload_json=%s,
@@ -213,6 +232,16 @@ def publish_once(limit):
         return {'status': 'skipped', 'reason': type(exc).__name__}
 
 
+def guarded_chunks(prepare_chunks, session_factory, checkpoint):
+    try:
+        return prepare_chunks(session_factory, checkpoint=checkpoint)
+    except Exception as exc:
+        # SQLSTATE 57014 includes operator cancellation. Never retry it.
+        if getattr(getattr(exc, 'orig', None), 'sqlstate', None) == '57014':
+            return {'status': 'query_cancelled'}
+        raise
+
+
 def prepare_once():
     """Prepare new/changed originals under the existing bounded chunk contract.
 
@@ -243,7 +272,7 @@ def prepare_once():
         with collector_lock(recover_orphaned=False) as acquired:
             if not acquired:
                 return {'status': 'skipped', 'reason': 'source_collection_active'}
-            result = prepare_chunks(SessionLocal, checkpoint=checkpoint)
+            result = guarded_chunks(prepare_chunks, SessionLocal, checkpoint)
         if result['status'] != 'sweep_complete':
             return {'status': 'skipped', 'reason': 'preparation_' + result['status']}
         return {'status': 'ok', 'processed': result['processed'],
@@ -275,6 +304,8 @@ def run_child(cmd, *, deadline, stopped, journal, state):
             if hold:
                 state.update(status=hold, exit_code=child.returncode)
                 return None
+            state['child_diagnostic'] = child_diagnostic(output, child.returncode)
+            journal.save(state)
             result = result_from_output(output, child.returncode)
             if result['status'] == 'skipped':
                 state.update(status='admission_hold', admission=result)
@@ -285,16 +316,102 @@ def run_child(cmd, *, deadline, stopped, journal, state):
             terminate(child)
 
 
+def run_admitted_child(cmd, *, deadline, stopped, journal, state):
+    """Wait only for an explicitly unacquired source lock, never retry work.
+
+    The existing child returns this receipt before preparation/publication.
+    Other holds, failures and uncertain outcomes remain terminal. The same
+    process, run identity, batch limit and absolute deadline remain in force.
+    """
+    wait_seconds = state.get('source_wait_seconds', 300)
+    if type(wait_seconds) is not int or not 1 <= wait_seconds <= 900:
+        raise ValueError('Source wait exceeds reviewed phase bound')
+    remaining_wait = 1800 - state.get('timing', {}).get('source_lock_wait_seconds', 0.0)
+    if remaining_wait <= 0:
+        state['status'] = 'source_wait_budget_exhausted'
+        return None
+    wait_until = min(deadline, time.monotonic() + min(wait_seconds, remaining_wait))
+    attempts = (wait_seconds + 29) // 30
+    for attempt in range(attempts + 1):
+        child_started = time.monotonic()
+        try:
+            result = run_child(cmd, deadline=deadline, stopped=stopped,
+                               journal=journal, state=state)
+        finally:
+            elapsed = max(0.0, time.monotonic() - child_started)
+            lock_busy = (state.get('status') == 'admission_hold' and state.get('admission')
+                         == {'status': 'skipped', 'reason': 'source_collection_active'})
+            category = 'source_admission_attempt_seconds' if lock_busy else 'child_processing_seconds'
+            timing = state.setdefault('timing', {})
+            timing[category] = round(timing.get(category, 0.0) + elapsed, 6)
+            if not lock_busy:
+                phase_key = state.get('phase', 'unknown') + '_child_seconds'
+                timing[phase_key] = round(timing.get(phase_key, 0.0) + elapsed, 6)
+            journal.save(state)
+        if result is not None:
+            return result
+        if (state.get('status') != 'admission_hold'
+                or state.get('admission') != {'status': 'skipped', 'reason': 'source_collection_active'}
+                or attempt == attempts):
+            return None
+        state.update(status='waiting_for_source', child_pid=None)
+        state['source_admission_waits'] = state.get('source_admission_waits', 0) + 1
+        journal.save(state)
+        while True:
+            for _ in range(30):
+                if stopped() or time.monotonic() >= deadline:
+                    state['status'] = 'window_stopped'
+                    return None
+                if time.monotonic() >= wait_until:
+                    state['status'] = ('source_wait_budget_exhausted' if
+                        state.get('timing', {}).get('source_lock_wait_seconds', 0.0) >= 1800
+                        else 'source_admission_wait_exhausted')
+                    return None
+                sleep_started = time.monotonic()
+                try:
+                    time.sleep(1)
+                finally:
+                    timing = state.setdefault('timing', {})
+                    timing['source_lock_wait_seconds'] = round(timing.get('source_lock_wait_seconds', 0.0)
+                        + max(0.0, time.monotonic() - sleep_started), 6)
+            if stopped() or time.monotonic() >= deadline:
+                state['status'] = 'window_stopped'
+                return None
+            if time.monotonic() >= wait_until:
+                state['status'] = ('source_wait_budget_exhausted' if
+                    state.get('timing', {}).get('source_lock_wait_seconds', 0.0) >= 1800
+                    else 'source_admission_wait_exhausted')
+                return None
+            if not resource_ok(os.getpid()):
+                state['status'] = 'resource_hold'
+                return None
+            state['health'] = health()
+            if not state['health']['healthy']:
+                state['status'] = 'public_latency_hold'
+                return None
+            source_busy = journal.source_collection_active()
+            state['source_lock_observations'] = state.get('source_lock_observations', 0) + 1
+            journal.save(state)
+            if not source_busy:
+                break
+            # Wait without repeatedly importing/parsing application code in a
+            # child that cannot acquire collection ownership. A release is
+            # advisory only; the child must still acquire the real source lock.
+        state.pop('admission', None)
+        journal.save(state)
+    return None
+
+
 def run_prepared_batch(limit, *, deadline, stopped, journal, state):
     state.update(status='launching', phase='preparation')
     journal.save(state)
-    prepared = run_child([sys.executable, str(Path(__file__).resolve()), '--prepare-child'],
+    prepared = run_admitted_child([sys.executable, str(Path(__file__).resolve()), '--prepare-child'],
         deadline=deadline, stopped=stopped, journal=journal, state=state)
     if prepared is None:
         return None
     state.update(status='launching', phase='publication', preparation=prepared)
     journal.save(state)
-    result = run_child(command(limit), deadline=deadline, stopped=stopped, journal=journal, state=state)
+    result = run_admitted_child(command(limit), deadline=deadline, stopped=stopped, journal=journal, state=state)
     return dict(prepared=prepared['processed'], **result) if result is not None else None
 
 
@@ -305,12 +422,15 @@ def main(argv=None):
     parser.add_argument('--expected-parser', required=True)
     parser.add_argument('--max-batches', type=int, default=197)
     parser.add_argument('--limit', type=int, default=100)
+    parser.add_argument('--source-wait-seconds', type=int, default=300)
     args = parser.parse_args(argv)
     if not re.fullmatch(r'[a-z0-9-]{1,80}', args.run_id):
         parser.error('Invalid run identity')
     if not 1 <= args.max_batches <= 197:
         parser.error('Batch count exceeds reviewed window')
     command(args.limit)
+    if not 1 <= args.source_wait_seconds <= 900:
+        parser.error('Source wait must be between one and 900 seconds')
     remaining = (datetime.fromisoformat(args.deadline) - datetime.now(timezone.utc)).total_seconds()
     if not 0 < remaining <= 8 * 3600:
         parser.error('Supply a future deadline within eight hours')
@@ -336,7 +456,8 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
     state = dict(status='claimed', run_id=args.run_id, machine=os.environ['FLY_MACHINE_ID'],
-                 deadline=args.deadline, batches=[], provider_requests=0, customer_sends=0)
+                 deadline=args.deadline, batches=[], provider_requests=0, customer_sends=0,
+                 source_wait_seconds=args.source_wait_seconds, source_wait_budget_seconds=1800)
     with psycopg.connect(url, autocommit=True, connect_timeout=5,
                          application_name='walnut:isolated-publication-supervisor',
                          options='-c statement_timeout=5000 -c lock_timeout=2000') as db:
