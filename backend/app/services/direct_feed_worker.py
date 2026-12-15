@@ -5,7 +5,7 @@ import json
 import re
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import DateTime, Text, UniqueConstraint, select, cast, func
+from sqlalchemy import DateTime, Text, UniqueConstraint, select, cast, func, or_
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,6 +16,7 @@ from app.services.direct_feed_publication import _project_new_form4
 from app.services.feed_source_control import require_selected_source, writer_transaction
 from app.services.feed_pnl_enrichment import enqueue_feed_pnl_enrichment_for_event
 from app.services.feed_cache_epoch import bump_feed_events_epoch
+from app.services import sec_current_form4
 
 
 class DirectFeedPublication(Base):
@@ -112,12 +113,18 @@ def publish_document(db, document_id):
                 return {'status': 'held', 'reason': 'Adopted canonical population changed; reconcile explicitly',
                         'inserted_events': 0, 'inserted_transactions': 0}
             return {'status': 'existing', 'receipt_id': receipt.id, 'inserted_events': 0, 'inserted_transactions': 0}
+        now = datetime.now(timezone.utc)
+        today = now.astimezone(ZoneInfo('America/New_York')).date().isoformat()
+        filing_date = metadata['filing_date']
         result = None
         if document.status != 'parsed':
             result = {'status': 'held', 'reason': 'Staged document is not parsed and reconciled'}
         elif revision is None or revision.source_bytes is None:
             result = {'status': 'held', 'reason': 'Original transport bytes are missing; re-collect source'}
-        elif metadata['filing_date'] >= datetime.now(timezone.utc).astimezone(ZoneInfo('America/New_York')).date().isoformat():
+        elif filing_date > today or (
+            filing_date == today
+            and not (sec_current_form4.enabled() and sec_current_form4.eligible(metadata, now))
+        ):
             result = {'status': 'held', 'reason': 'Publish completed filing days only'}
         else:
             result = _project_new_form4(db, {'feed': document.feed, 'metadata': metadata,
@@ -160,10 +167,15 @@ def publish_batch(db, *, limit=100, retry_held=False):
                   if db.get_bind().dialect.name == 'postgresql'
                   else func.json_extract(DirectFeedDocument.metadata_json, '$.filing_date'))
     today = datetime.now(timezone.utc).astimezone(ZoneInfo('America/New_York')).date().isoformat()
+    eligible_day = filing_day < today
+    allow_current = None
+    if sec_current_form4.enabled():
+        allow_current=sec_current_form4.current_candidates(DirectFeedDocument,db.get_bind().dialect.name,today)
+        eligible_day=or_(eligible_day,allow_current)
     query = select(DirectFeedDocument.id).outerjoin(DirectFeedPublication,
         DirectFeedPublication.document_id == DirectFeedDocument.id).where(
         DirectFeedDocument.feed == 'sec_form4', DirectFeedDocument.status == 'parsed',
-        filing_day >= control.publish_since.isoformat(), filing_day < today)
+        filing_day >= control.publish_since.isoformat(), eligible_day)
     if not retry_held:
         query = query.where(DirectFeedPublication.id.is_(None))
     else:
@@ -173,7 +185,8 @@ def publish_batch(db, *, limit=100, retry_held=False):
     # permanently prevent newer filings from reaching reconciliation.
     ordering = ([func.coalesce(DirectFeedPublication.updated_at, DirectFeedDocument.first_seen_at),
                  DirectFeedDocument.id] if retry_held else [DirectFeedDocument.id])
-    ids = list(db.scalars(query.order_by(*ordering).limit(limit)))
+    ids=(sec_current_form4.prioritize(db,query,allow_current,DirectFeedDocument,ordering,limit)
+         if allow_current is not None else list(db.scalars(query.order_by(*ordering).limit(limit))))
     db.rollback()  # Each filing has its own atomic transaction/ownership check.
     results = []
     for document_id in ids:

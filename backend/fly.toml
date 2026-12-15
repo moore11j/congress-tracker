@@ -65,6 +65,8 @@ processes = ["app"]
   DIRECT_FEEDS_MODE = "shadow"
   SENATE_PUBLIC_NOTICE_ACKNOWLEDGED = "true"
   DIRECT_FEED_PUBLICATION_ENABLED = "false"
+  # Bounded official current-filings discovery within existing collector slots.
+  DIRECT_SEC_FORM4_INTRADAY_ENABLED = "true"
   DIRECT_13F_PUBLICATION_ENABLED = "false"
   DIRECT_CONGRESS_PUBLICATION_ENABLED = "false"
   # Enabled at the owner's request after a successful MU/NVDA/AAPL access probe.

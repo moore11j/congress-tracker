@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import case, or_, select
 
@@ -19,6 +19,7 @@ from app.services.official_congress import parse_house_disclosure, parse_senate_
 from app.services.sec_form4 import parse_form4_xml
 from app.utils.symbols import canonical_symbol
 from app.services.sec_index_calendar import confirmed_closure, window_receipt
+from app.services import sec_current_form4
 
 
 SOURCES = ("sec_directory", "sec_company", "sec_facts", "sec_form4", "sec_13f", "house_ptr", "senate_ptr", "issuer_earnings")
@@ -41,7 +42,28 @@ def validate_directory(data):
     return rows
 
 
-def discover_sources(db, client, *, sources, start, end, symbols, issuer_registry, senate_reports, senate_client=None, senate_window=None):
+def _store_form4_discovery(db, metadata, *, intraday=False):
+    existing=db.scalar(select(DirectFeedDocument).where(
+        DirectFeedDocument.feed=="sec_form4",DirectFeedDocument.source_key==metadata["key"]))
+    if existing is None:
+        discover(db,"sec_form4",metadata)
+        return True
+    saved=json.loads(existing.metadata_json)
+    if saved.get("discovery_route")==sec_current_form4.ROUTE:
+        # One accession can appear under several reporting-owner CIKs in the daily index.
+        # The Atom issuer URL was checked and any original is checksum-bound.
+        identity=("filing_date","form","cik") if intraday else ("filing_date","form")
+        if any(saved[key]!=metadata[key] for key in identity):
+            raise DirectSourceError("Nightly index and staged Form 4 disagree on filing date or form")
+        return False
+    if not intraday:
+        discover(db,"sec_form4",metadata)
+        return True
+    return False
+
+
+def discover_sources(db, client, *, sources, start, end, symbols, issuer_registry, senate_reports, senate_client=None,
+                     senate_window=None, sec_intraday=False, sec_receipt=None):
     counts, errors = {}, []
     directory = None
     if any(source in sources for source in ("sec_directory", "sec_company", "sec_facts")):
@@ -83,7 +105,10 @@ def discover_sources(db, client, *, sources, start, end, symbols, issuer_registr
                     day_counts = {}
                     for row in rows:
                         feed = sec_forms[row["form"]]
-                        discover(db, feed, row)
+                        if feed=="sec_form4":
+                            _store_form4_discovery(db,row)
+                        else:
+                            discover(db, feed, row)
                         day_counts[feed] = day_counts.get(feed, 0) + 1
                     db.commit()
                     for feed, count in day_counts.items():
@@ -93,6 +118,19 @@ def discover_sources(db, client, *, sources, start, end, symbols, issuer_registr
                     for feed in sorted(set(sec_forms.values())):
                         errors.append({"feed": feed, "date": str(current), "error": str(exc)[:500]})
             current += timedelta(days=1)
+    if sec_intraday and "sec_form4" in sources:
+        try:
+            rows, receipt=sec_current_form4.current_observation(client.get(sec_current_form4.URL),datetime.now(timezone.utc))
+            if sec_receipt is not None:
+                sec_receipt.update(receipt)
+            added=sum(_store_form4_discovery(db,row,intraday=True) for row in rows)
+            db.commit()
+            counts["sec_form4"]=counts.get("sec_form4",0)+added
+        except (DirectSourceError, ValueError) as exc:
+            db.rollback()
+            errors.append({"feed":"sec_form4","route":sec_current_form4.ROUTE,"error":str(exc)[:500]})
+            if sec_receipt is not None:
+                sec_receipt.update(status="unverified",coverage_verified=False)
     if "house_ptr" in sources:
         for year in range(start.year, end.year + 1):
             url = f"https://disclosures-clerk.house.gov/public_disc/financial-pdfs/{year}FD.zip"
@@ -242,7 +280,7 @@ def _issuer_static_due(db, registry, *, recheck_hours):
     return False
 
 
-def collect_direct_feeds(db, client, *, sources=SOURCES, start, end, symbols=(), issuer_registry=(), senate_reports=(), senate_client=None, limit=25, recheck_hours=24, retry_failed=False, recover_senate_window=False):
+def collect_direct_feeds(db, client, *, sources=SOURCES, start, end, symbols=(), issuer_registry=(), senate_reports=(), senate_client=None, limit=25, recheck_hours=24, retry_failed=False, recover_senate_window=False, sec_intraday=False):
     if not 1 <= limit <= 200 or not 1 <= recheck_hours <= 720 or end < start or (end - start).days > 93:
         raise ValueError("Invalid direct feed collection bounds")
     if not set(sources).issubset(SOURCES):
@@ -266,8 +304,17 @@ def collect_direct_feeds(db, client, *, sources=SOURCES, start, end, symbols=(),
         discovery_receipt = collect_discovery(db, client, issuer_registry,
             limit=limit-reserved, recheck_hours=recheck_hours)
         discovery_receipt['reserved_static_requests'] = reserved
+    sec_receipt={}
+    if sec_intraday and hasattr(client,"sec_retry_after_until"):
+        prior=list(db.scalars(select(DirectFeedRun.report_json).where(
+            DirectFeedRun.report_json.contains('"sec_retry_after_until"')).order_by(DirectFeedRun.id.desc()).limit(16)))
+        pauses=[datetime.fromisoformat(entry["sec_retry_after_until"]) for raw in prior
+                if (entry:=json.loads(raw)).get("sec_retry_after_until")]
+        if pauses:
+            client.sec_retry_after_until=max(pauses)
     discovered, errors = discover_sources(db, client, sources=sources, start=start, end=end, symbols=symbols,
-                                          issuer_registry=issuer_registry, senate_reports=senate_reports, senate_client=senate_client, senate_window=senate_window)
+                                          issuer_registry=issuer_registry, senate_reports=senate_reports, senate_client=senate_client, senate_window=senate_window,
+                                          sec_intraday=sec_intraday,sec_receipt=sec_receipt)
     errors.extend(discovery_receipt['errors'])
     senate_discovery_errors = [error for error in errors if error.get("feed") == "senate_ptr"]
     processed = discovery_receipt['processed']
@@ -298,10 +345,17 @@ def collect_direct_feeds(db, client, *, sources=SOURCES, start, end, symbols=(),
             eligible = or_(DirectFeedDocument.checked_at.is_(None), DirectFeedDocument.checked_at <= issuer_cutoff)
         else:
             feed_limit = limit
-        ids = list(db.scalars(select(DirectFeedDocument.id).where(
-            scope, eligible,
-        ).order_by(case((DirectFeedDocument.status == 'pending', 0), (DirectFeedDocument.status == 'failed', 1), else_=2),
-                   DirectFeedDocument.checked_at.asc().nullsfirst(), DirectFeedDocument.id.asc()).limit(feed_limit)))
+        if feed.startswith("sec_") and (resume:=getattr(client,"sec_retry_after_until",None)) and resume>datetime.now(timezone.utc):
+            continue
+        query=select(DirectFeedDocument.id).where(scope,eligible)
+        order=[case((DirectFeedDocument.status=="pending",0),(DirectFeedDocument.status=="failed",1),else_=2),
+               DirectFeedDocument.checked_at.asc().nullsfirst(),DirectFeedDocument.id.asc()]
+        if feed=="sec_form4" and sec_intraday:
+            allow_current=sec_current_form4.current_candidates(DirectFeedDocument,db.get_bind().dialect.name,
+                datetime.now(timezone.utc).astimezone(sec_current_form4.NY).date().isoformat())
+            ids=sec_current_form4.prioritize(db,query,allow_current,DirectFeedDocument,order,feed_limit)
+        else:
+            ids=list(db.scalars(query.order_by(*order).limit(feed_limit)))
         for document_id in ids:
             document = db.get(DirectFeedDocument, document_id)
             document.attempts += 1
@@ -402,6 +456,10 @@ def collect_direct_feeds(db, client, *, sources=SOURCES, start, end, symbols=(),
               "pending_documents": sum(row.status == "pending" for row in unresolved),
               "unresolved_documents": len(unresolved), "errors": errors, "public_writes": 0,
               "cutover_ready": False, "fmp_disabled": False}
+    if sec_intraday:
+        report["sec_current_discovery"]=sec_receipt
+        if (resumes:=getattr(client,"sec_retry_after_until",None)) and resumes>datetime.now(timezone.utc):
+            report["sec_retry_after_until"]=resumes.isoformat()
     if {'sec_form4', 'sec_13f'} & set(sources):
         report['sec_index_calendar'] = window_receipt(start, end)
     if senate_client is not None:

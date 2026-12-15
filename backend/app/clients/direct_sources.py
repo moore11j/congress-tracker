@@ -8,7 +8,8 @@ import os
 import re
 import time
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree as ET
@@ -81,6 +82,20 @@ class DirectSourceClient:
         self.session.headers.update({"User-Agent": os.getenv("SEC_EDGAR_USER_AGENT", "Walnut Markets source research contact@walnutmarkets.com")})
         self.interval = max(0.5, interval)
         self.last_request = 0.0
+        self.sec_retry_after_until = None
+
+    def pause_sec(self,retry):
+        now=datetime.now(timezone.utc)
+        if retry.isdigit():
+            until=now+timedelta(seconds=int(retry[:9]))
+        else:
+            try:
+                until=parsedate_to_datetime(retry)
+                if not until.tzinfo:
+                    until=until.replace(tzinfo=timezone.utc)
+            except (TypeError,ValueError,OverflowError):
+                until=now+timedelta(hours=1)
+        self.sec_retry_after_until=max(until.astimezone(timezone.utc),now+timedelta(minutes=1))
 
     def get(self, url: str) -> bytes:
         for _redirect in range(4):
@@ -89,6 +104,9 @@ class DirectSourceClient:
             reviewed_document = url in self.issuer_document_urls
             if parts.scheme != "https" or (parts.hostname not in self.hosts and not reviewed_redirect and not reviewed_document) or parts.username or parts.password or parts.port not in (None, 443):
                 raise DirectSourceError("Source URL outside the approved HTTPS host list")
+            sec=parts.hostname in {"www.sec.gov","data.sec.gov"}
+            if sec and self.sec_retry_after_until and datetime.now(timezone.utc)<self.sec_retry_after_until:
+                raise DirectSourceError("Source cooldown: "+url)
             for attempt in range(3):
                 time.sleep(max(0, self.interval - (time.monotonic() - self.last_request)))
                 try:
@@ -98,9 +116,13 @@ class DirectSourceClient:
                         retry = response.headers.get("Retry-After", "2")
                         response.close()
                         if attempt == 2:
+                            if sec and response.status_code==429:
+                                self.pause_sec(retry)
                             raise DirectSourceError(f"Source HTTP {response.status_code}: {url}")
                         # Do not sleep through a long server cooldown or retry sooner.
                         if not retry.isdigit() or int(retry) > 30:
+                            if sec:
+                                self.pause_sec(retry)
                             raise DirectSourceError(f"Source cooldown: {url}")
                         time.sleep(max(int(retry), 2 ** attempt))
                         continue
@@ -114,6 +136,8 @@ class DirectSourceClient:
                     url = urljoin(url, response.headers["Location"])
                     continue
                 if response.status_code != 200:
+                    if sec and response.status_code==403 and parts.path=="/cgi-bin/browse-edgar":
+                        self.pause_sec(response.headers.get("Retry-After","3600"))
                     raise DirectSourceError(f"Source HTTP {response.status_code}: {url}")
                 data = bytearray()
                 for chunk in response.iter_content(65536):
@@ -185,6 +209,10 @@ def validated_ownership_xml(raw: bytes, metadata: dict) -> str:
         raise DirectSourceError('SEC Form 4 filing date does not match discovery')
     xml = ownership_xml(raw)
     root = ET.fromstring(xml)
+    if metadata.get('discovery_route')=='sec_current_atom':
+        issuer=(root.findtext('.//{*}issuerCik') or '').strip()
+        if not issuer.isdigit() or issuer.zfill(10)!=str(metadata.get('cik','')).zfill(10):
+            raise DirectSourceError('Current Form 4 original issuer differs from Atom issuer')
     form = (root.findtext('{*}documentType') or '').strip()
     if form != metadata['form'] or form not in {'4', '4/A'}:
         raise DirectSourceError('SEC ownership form does not match discovery')
