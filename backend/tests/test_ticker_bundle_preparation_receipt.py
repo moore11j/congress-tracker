@@ -34,7 +34,7 @@ def setup(monkeypatch):
 
 def add_cache(db, now, *, variant="valid"):
     from app.services.confirmation_score import CONFIRMATION_SCORING_VERSION
-    payload = {"status": "ok", "confirmation_score_bundle": {"scoring_version": CONFIRMATION_SCORING_VERSION},
+    payload = {"symbol": "NBIS", "status": "ok", "confirmation_score_bundle": {"scoring_version": CONFIRMATION_SCORING_VERSION},
         "quote": {"current_price": 100, "stale": variant=="stale_quote"},
         "source_cards": {key: {} for key in ["price_volume", "fundamentals", "insiders", "congress", "government_contracts"]}}
     if variant=="incomplete": payload.pop("source_cards")
@@ -46,7 +46,7 @@ def add_cache(db, now, *, variant="valid"):
     db.commit()
 
 
-@pytest.mark.parametrize("variant", ["missing", "stale", "expired", "invalid", "incomplete", "stale_quote"])
+@pytest.mark.parametrize("variant", ["missing", "stale", "expired", "invalid", "incomplete"])
 def test_successful_builder_without_usable_output_retries_not_done(setup, variant):
     db, identifier, now = setup
     if variant!="missing": add_cache(db, now, variant=variant)
@@ -58,9 +58,10 @@ def test_successful_builder_without_usable_output_retries_not_done(setup, varian
     assert row.next_run_at.replace(tzinfo=timezone.utc)>now
 
 
-def test_usable_durable_output_is_done(setup):
+@pytest.mark.parametrize("variant", ["valid", "stale_quote"])
+def test_usable_durable_output_is_done(setup, variant):
     db, identifier, now = setup
-    add_cache(db, now)
+    add_cache(db, now, variant=variant)
     assert queue.process_data_enrichment_jobs(limit=1)["succeeded"]==1
     db.expire_all()
     assert db.get(DataEnrichmentJob, identifier).status=="done"
@@ -74,3 +75,39 @@ def test_output_failure_honors_existing_attempt_ceiling(setup):
     db.expire_all()
     assert db.get(DataEnrichmentJob, identifier).status=="failed"
     assert db.get(DataEnrichmentJob, identifier).attempts==3
+
+
+@pytest.mark.parametrize("mutation", ["wrong_symbol", "future_generated", "obsolete_score", "missing_price"])
+def test_dated_receipt_rejects_invalid_identity_dates_or_contract(setup, mutation):
+    db, identifier, now = setup
+    add_cache(db, now)
+    row = db.query(TickerContextBundleCache).one()
+    payload = json.loads(row.payload_json)
+    if mutation == "wrong_symbol": payload["symbol"] = "NVDA"
+    if mutation == "future_generated": row.generated_at = now + timedelta(hours=1)
+    if mutation == "obsolete_score": payload["confirmation_score_bundle"]["scoring_version"] = "obsolete"
+    if mutation == "missing_price": payload["quote"]["current_price"] = None
+    row.payload_json = json.dumps(payload)
+    db.commit()
+    assert queue.process_data_enrichment_jobs(limit=1)["failed"] == 1
+    db.expire_all()
+    failed = db.get(DataEnrichmentJob, identifier)
+    assert failed.status == "queued"
+    assert failed.error in {"ticker_bundle_output_identity_or_date_invalid", "ticker_bundle_output_incomplete"}
+    assert failed.reason == "ticker_bundle_not_prepared"
+
+
+@pytest.mark.parametrize("due_offset,expected", [(60, False), (-1, True)])
+def test_repeated_demand_respects_failed_bundle_backoff(setup, due_offset, expected):
+    db, identifier, now = setup
+    row = db.get(DataEnrichmentJob, identifier)
+    row.dedupe_key = queue.build_dedupe_key(job_type="ticker_context_bundle", symbol="NBIS")
+    row.status = "failed"
+    row.attempts = 44
+    row.next_run_at = now + timedelta(minutes=due_offset)
+    db.commit()
+    assert queue.enqueue_data_enrichment_job(job_type="ticker_context_bundle", symbol="NBIS", reason="priority_ticker_prewarm") is expected
+    db.expire_all()
+    row = db.get(DataEnrichmentJob, identifier)
+    assert row.attempts == 44
+    assert row.status == ("queued" if expected else "failed")

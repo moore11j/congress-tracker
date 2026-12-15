@@ -42,7 +42,10 @@ export function tickerHeaderPrice(symbol: string, quote: MarketQuote | null, dai
   const usable = quote?.symbol === symbol && finite(quote.current_price) && quote.current_price > 0
     && dated && (!dailyDate || !quoteSession || quoteSession >= daily.date!);
   if (usable) {
-    const stale = quote.is_stale === true || failed;
+    // A stored freshness flag describes collection time, not this render.
+    // Completed daily closes remain explicitly dated and are not live quotes.
+    const agedObservation = !dailyQuote && now - Date.parse(stamp!) > 30 * 60_000;
+    const stale = quote.is_stale === true || failed || agedObservation;
     const delay = quote.is_delayed === true
       ? finite(quote.delay_minutes) && quote.delay_minutes > 0 ? `Delayed ${quote.delay_minutes} minutes` : "Delayed quote"
       : null;

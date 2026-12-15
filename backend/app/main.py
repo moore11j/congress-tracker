@@ -7226,7 +7226,11 @@ def _ticker_context_bundle_cache_set(
     user_segment: str,
     payload: dict[str, Any],
 ) -> None:
-    if not _ticker_context_bundle_cache_payload_is_complete(payload):
+    # Preparation freshness and market observation freshness are independent.
+    # Preserve dated research through market closures; ordinary quote reads still
+    # reject stale quotes, and the prepared reader retains its 24-hour bound.
+    # Never change the quote timestamp/stale flag or other source evidence dates.
+    if not _ticker_context_bundle_cache_payload_is_complete(payload, allow_stale_quote=True):
         logger.info("ticker_bundle_cache_write_skipped symbol=%s user_segment=%s reason=incomplete_payload", symbol, user_segment)
         return
     now = datetime.now(timezone.utc)
