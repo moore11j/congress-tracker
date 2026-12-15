@@ -91,13 +91,18 @@ def _canonical_price_basis(row: PriceCache | None) -> bool:
     return row is not None and row.adjustment_status == "split_adjusted_price_return"
 
 
-def canonical_entry_session_row(db: Session, snapshot: ConfirmationScoreSnapshot) -> PriceCache | None:
-    local = qualifying_event_at(snapshot).astimezone(MARKET_TZ)
+def executable_session(qualifying_at: datetime) -> date:
+    local = as_utc(qualifying_at).astimezone(MARKET_TZ)
     day = local.date()
     if local.time() >= time(9, 30):
         day += timedelta(days=1)
     while not is_market_trading_day(day):
         day += timedelta(days=1)
+    return day
+
+
+def canonical_entry_session_row(db: Session, snapshot: ConfirmationScoreSnapshot) -> PriceCache | None:
+    day = executable_session(qualifying_event_at(snapshot))
     # Missing evidence on the executable day cannot move the historical entry.
     return db.get(PriceCache, {"symbol": snapshot.ticker_at_time.strip().upper(), "date": day.isoformat()})
 
@@ -287,7 +292,7 @@ def _return_pct(start: Decimal, end: Decimal) -> Decimal:
 
 def entry_basis_conflicts(entry: OutcomeEntry, stock: PriceCache | None, spy: PriceCache | None) -> bool:
     """A later split can rebase cached prices while the recorded open stays frozen."""
-    if not is_market_trading_day(entry.entry_session_date):
+    if entry.entry_session_date != executable_session(entry.qualifying_event_at):
         return True
     for row, price in ((stock, entry.entry_price), (spy, entry.benchmark_entry_price)):
         if not _canonical_price_basis(row):
@@ -551,8 +556,13 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
             "excess_return_pct": 0.0,
         }
     ]
+    official_endpoint = (observation is not None
+                         and observation.security_price_source.startswith("official-session:")
+                         and observation.benchmark_price_source.startswith("official-session:"))
     for benchmark_row in benchmark_rows:
         day = _price_day(benchmark_row)
+        if official_endpoint and day == end_day:
+            continue
         if not is_market_trading_day(day):
             continue
         security_row = security_by_day.get(day)
@@ -572,6 +582,17 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
                 "excess_return_pct": float(security_return - benchmark_return),
             }
         )
+    # A reviewed supplement never changes the shared chart cache. Use the
+    # frozen endpoint exactly once even when the daily provider has no row.
+    if official_endpoint:
+        points.append({
+            "date": as_utc(observation.security_price_at).isoformat(),
+            "session_date": end_day.isoformat(),
+            "price_type": "official_close",
+            "security_return_pct": observation.security_return_pct,
+            "benchmark_return_pct": observation.benchmark_return_pct,
+            "excess_return_pct": observation.excess_return_pct,
+        })
     return {
         "snapshot_id": snapshot_id,
         "symbol": entry.ticker_at_time,
