@@ -232,3 +232,23 @@ def test_arrival_behind_cursor_remains_pending_until_wrap(db):
     db.rollback()
     warm(db, max_documents=1)
     assert preparation.preparation_fingerprint(db)['documents'] == 3
+
+
+def test_inventory_skips_payloads_until_reader_and_measures_bytes(db, monkeypatch):
+    from sqlalchemy import event
+    key = stage(db, pair()[0])
+    warm(db)
+    queries = []
+    def capture(conn, cursor, sql, params, context, many):
+        queries.append(sql.lower())
+    event.listen(db.get_bind(), "before_cursor_execute", capture)
+    try:
+        assert len(list(preparation._inventory(db))) == 1
+        assert not any("prepared_13f_parses.payload_json" in sql for sql in queries)
+        db.get(preparation.Prepared13FParse, key).payload_json = "é" * 6
+        db.commit()
+        monkeypatch.setattr(preparation, "MAX_PARSE_BYTES", 10)
+        with pytest.raises(ValueError, match="byte budget"):
+            list(preparation._inventory(db, with_payloads=True))
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", capture)

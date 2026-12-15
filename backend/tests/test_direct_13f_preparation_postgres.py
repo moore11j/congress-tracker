@@ -532,3 +532,25 @@ def test_disk_preparation_detects_change_after_verified_scan_before_publication(
             batch.publish_13f_batch(db,identifier_documents=[],limit=2,use_prepared_peers=True)
         db.rollback()
         assert db.scalar(select(func.count()).select_from(DirectFeedPublication))==0
+
+
+def test_postgres_inventory_avoids_unused_toast_and_limits_encoded_bytes(pg, monkeypatch):
+    from sqlalchemy import event
+    with Session(pg) as db:
+        key = stage(db, pair()[0])
+        warm(db)
+        queries = []
+        def capture(conn, cursor, sql, params, context, many):
+            queries.append(sql.lower())
+        event.listen(pg, "before_cursor_execute", capture)
+        try:
+            assert len(list(preparation._inventory(db))) == 1
+            assert not any("prepared_13f_parses.payload_json" in sql for sql in queries)
+            db.get(preparation.Prepared13FParse, key).payload_json = "é" * 50000
+            db.commit()
+            monkeypatch.setattr(preparation, "MAX_PARSE_BYTES", 75000)
+            with pytest.raises(ValueError, match="byte budget"):
+                list(preparation._inventory(db, with_payloads=True))
+            assert any("octet_length(prepared_13f_parses.payload_json)" in sql for sql in queries)
+        finally:
+            event.remove(pg, "before_cursor_execute", capture)

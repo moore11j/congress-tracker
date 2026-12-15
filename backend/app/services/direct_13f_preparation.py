@@ -12,7 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from sqlalchemy import BigInteger, DateTime, Text, func, literal, literal_column, select, text
+from sqlalchemy import BigInteger, DateTime, LargeBinary, Text, func, literal, literal_column, select, text
 from sqlalchemy.orm import Mapped, mapped_column, undefer
 
 from app.db import Base
@@ -77,12 +77,19 @@ def _inventory(db, *, after=0, checkpoint=lambda: None, with_payloads=False, des
     token = (literal_column("direct_feed_revisions.xmin::text || ':' || direct_feed_revisions.ctid::text || ':' || direct_feed_revisions.tableoid::text")
              if postgres else literal('sqlite'))
     raw = literal(None) if postgres else Revision.source_bytes
+    # Cursor advancement never consumes payload_size. PostgreSQL length(text)
+    # can decompress every TOAST value simply to count characters. Only the
+    # evidence reader needs encoded bytes, and only for its bounded loads.
+    payload_size = literal(None)
+    if with_payloads:
+        payload_size = (func.octet_length(Prepared13FParse.payload_json) if postgres
+                        else func.length(Prepared13FParse.payload_json.cast(LargeBinary)))
     while True:
         checkpoint()
         rows = db.execute(select(Document.id, Document.metadata_json, Document.source_key,
             Document.source_url, Document.content_hash, Revision.id.label('revision_id'),
             func.length(Revision.source_bytes).label('size'), token.label('token'),
-            raw.label('raw'), func.length(Prepared13FParse.payload_json).label('payload_size'), Prepared13FParse).outerjoin(Revision,
+            raw.label('raw'), payload_size.label('payload_size'), Prepared13FParse).outerjoin(Revision,
                 (Revision.document_id == Document.id) & (Revision.content_hash == Document.content_hash))
             .outerjoin(Prepared13FParse, Prepared13FParse.document_id == Document.id)
             .where(Document.feed == 'sec_13f', Document.status == 'parsed',
