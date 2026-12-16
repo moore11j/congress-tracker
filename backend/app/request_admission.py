@@ -8,14 +8,14 @@ _queues: dict[threading.Semaphore, deque[object]] = {}
 _queue_lock = threading.Lock()
 
 
-async def acquire_without_blocking(semaphore, timeout: float) -> bool:
+async def acquire_without_blocking(semaphore, timeout: float, *, max_waiters: int | None = None) -> bool:
     deadline = time.monotonic() + max(timeout, 0)
     # Queue only admission attempts. The original semaphore owns capacity.
     # Never hold the registry lock during a wait or request.
     with _queue_lock:
         if semaphore not in _queues and semaphore.acquire(blocking=False):
             return True
-        if timeout <= 0:
+        if timeout <= 0 or (max_waiters is not None and len(_queues.get(semaphore, ())) >= max_waiters):
             return False
         queue = _queues.setdefault(semaphore, deque())
         ticket = object()

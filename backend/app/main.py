@@ -3493,15 +3493,26 @@ async def log_slow_requests(request: Request, call_next):
             and attribution_fields["request_source"] == "ssr"
             and attribution_fields["auth_state"] == "logged_out"
         ):
-            public_profile_slot_acquired = _PUBLIC_PROFILE_SSR_SEMAPHORE.acquire(blocking=False)
+            # One extra summary/trades pair can wait for a short overlap.
+            # Wait before acquiring a heavy slot or opening a DB session.
+            public_profile_slot_acquired = await acquire_without_blocking(
+                _PUBLIC_PROFILE_SSR_SEMAPHORE, min(.75, max(_HEAVY_ROUTE_WAIT_SECONDS, 0)), max_waiters=2,
+            )
             if not public_profile_slot_acquired:
+                _log_request_attribution(
+                    request, status_code=503, duration_ms=(perf_counter() - started) * 1000,
+                    priority=priority, reason="public_profile_capacity",
+                )
                 return JSONResponse(
                     status_code=503,
                     content={"status": "unavailable", "reason": "public_profile_capacity", "detail": "Profile temporarily busy; please retry shortly."},
                     headers={"Retry-After": "10", "Cache-Control": "no-store"},
                 )
         if priority == RoutePriority.HEAVY and not heavy_slot_bypassed:
-            heavy_slot_acquired = await acquire_without_blocking(_HEAVY_ROUTE_SEMAPHORE, max(_HEAVY_ROUTE_WAIT_SECONDS, 0))
+            wait_seconds = _HEAVY_ROUTE_WAIT_SECONDS
+            if public_profile_slot_acquired:
+                wait_seconds -= perf_counter() - started
+            heavy_slot_acquired = await acquire_without_blocking(_HEAVY_ROUTE_SEMAPHORE, max(wait_seconds, 0))
             if not heavy_slot_acquired:
                 elapsed_ms = (perf_counter() - started) * 1000
                 logger.warning(
