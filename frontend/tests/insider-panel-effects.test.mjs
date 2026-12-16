@@ -53,19 +53,20 @@ test("remount waits for the previous chart and cancels an intermediate profile",
   globalThis.document = {};
   t.after(() => { delete globalThis.document; });
   const old = mount();
-  for (let i = 0; i < 4; i++) { await tick(); old.pending[i].resolve({}); }
   await tick();
-  assert.equal(old.calls[4][0], "chart");
+  assert.equal(old.calls[0][0], "chart");
   old.cleanup.forEach(fn => fn());
   const skipped = mount();
   skipped.cleanup.forEach(fn => fn());
   const next = mount();
   await tick();
   assert.equal(next.calls.length, 0);
-  old.pending[4].resolve({ obsolete: true });
+  old.pending[0].resolve({ obsolete: true });
   await tick();
   assert.equal(skipped.calls.length, 0);
   assert.equal(next.calls.length, 1);
+  assert.equal(next.calls[0][0], "chart");
+  assert.equal(old.states.some(v => v?.obsolete), false);
   assert.equal(next.states.some(v => v?.obsolete), false);
   next.cleanup.forEach(fn => fn());
   next.pending[0].resolve({});
@@ -106,13 +107,15 @@ test("actual insider effects preserve panel scope while serializing all five API
     h.pending[i].resolve({ marker: i });
   }
   await tick();
-  assert.deepEqual(h.calls.map(c => c[0]), ["summary", "trades", "alpha", "trades", "chart"]);
-  assert.deepEqual(h.calls[1].slice(2, 5), [90, 20, "TEST.A"]);
-  assert.equal(h.calls[1].at(-1).page, 2);
-  assert.equal(h.calls[2].at(-1).lookback_days, 365);
-  assert.equal(h.calls[2].at(-1).issuer, "TEST.A");
-  assert.deepEqual(h.calls[3].slice(2, 5), [365, 200, "TEST.A"]);
-  assert.equal(h.calls[4].at(-1).symbol, "TEST.A");
+  assert.deepEqual(h.calls.map(c => c[0]), ["chart", "summary", "trades", "alpha", "trades"]);
+  assert.equal(h.calls[0].at(-1).symbol, "TEST.A");
+  assert.equal(h.calls[0].at(-1).lookback_days, 365);
+  assert.equal(h.calls[0].at(-1).source, "InsiderStockChart");
+  assert.deepEqual(h.calls[2].slice(2, 5), [90, 20, "TEST.A"]);
+  assert.equal(h.calls[2].at(-1).page, 2);
+  assert.equal(h.calls[3].at(-1).lookback_days, 365);
+  assert.equal(h.calls[3].at(-1).issuer, "TEST.A");
+  assert.deepEqual(h.calls[4].slice(2, 5), [365, 200, "TEST.A"]);
   h.cleanup.forEach(fn => fn());
 });
 
@@ -131,4 +134,39 @@ test("one rejected panel does not prevent later component effects from completin
     await tick(); assert.equal(h.calls.length, i + 1); h.pending[i].resolve({ marker: i });
   }
   await tick(); assert.equal(h.calls.length, 5); h.cleanup.forEach(fn => fn());
+});
+
+test("the chart populates while the first non-chart request is still pending", async () => {
+  const h = mount();
+  await tick();
+  assert.deepEqual(h.calls.map(c => c[0]), ["chart"]);
+  const payload = { symbol: "TEST.A", points: [{ close: 123 }] };
+  h.pending[0].resolve(payload);
+  await tick();
+  assert.equal(h.states.includes(payload), true);
+  assert.deepEqual(h.calls.map(c => c[0]), ["chart", "summary"]);
+  h.cleanup.forEach(fn => fn());
+  h.pending[1].resolve({});
+  await tick();
+  assert.equal(h.calls.length, 2);
+});
+
+test("an active trend request still gates the next profile chart", async t => {
+  globalThis.document = {};
+  t.after(() => { delete globalThis.document; });
+  const old = mount();
+  for (let i = 0; i < 4; i++) { await tick(); old.pending[i].resolve({}); }
+  await tick();
+  assert.equal(old.calls[4].at(-1).source, "InsiderActivityTrend");
+  old.cleanup.forEach(fn => fn());
+  const next = mount();
+  await tick();
+  assert.equal(next.calls.length, 0);
+  old.pending[4].resolve({ obsolete: true });
+  await tick();
+  assert.equal(next.calls[0][0], "chart");
+  assert.equal(old.states.some(v => v?.obsolete), false);
+  next.cleanup.forEach(fn => fn());
+  next.pending[0].resolve({});
+  await tick();
 });

@@ -360,6 +360,35 @@ export function InsiderAnalyticsClient({
   const [tradesUnavailable, setTradesUnavailable] = useState(false);
   const [stockChartUnavailable, setStockChartUnavailable] = useState(false);
 
+  // Schedule the chart before the other four reads. The same queue still
+  // waits for any admitted request from the previous profile to settle.
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    setStockChart(null);
+    setStockChartLoading(true);
+    setStockChartUnavailable(false);
+    runPanelRequest((requestSignal) => getInsiderStockChart(reportingCik, {
+      lookback_days: ACTIVITY_TREND_LOOKBACK_DAYS,
+      symbol: stockSymbol,
+      source: "InsiderStockChart",
+      signal: requestSignal,
+    }), controller.signal)
+      .then((data) => {
+        if (!cancelled) setStockChart(data);
+      })
+      .catch(() => {
+        if (!cancelled) setStockChartUnavailable(true);
+      })
+      .finally(() => {
+        if (!cancelled) setStockChartLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [runPanelRequest, reportingCik, stockSymbol]);
+
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -451,32 +480,6 @@ export function InsiderAnalyticsClient({
       controller.abort();
     };
   }, [runPanelRequest, issuer, reportingCik]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let cancelled = false;
-    setStockChartLoading(true);
-    setStockChartUnavailable(false);
-    runPanelRequest((requestSignal) => getInsiderStockChart(reportingCik, {
-      lookback_days: ACTIVITY_TREND_LOOKBACK_DAYS,
-      symbol: stockSymbol,
-      source: "InsiderStockChart",
-      signal: requestSignal,
-    }), controller.signal)
-      .then((data) => {
-        if (!cancelled) setStockChart(data);
-      })
-      .catch(() => {
-        if (!cancelled) setStockChartUnavailable(true);
-      })
-      .finally(() => {
-        if (!cancelled) setStockChartLoading(false);
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [runPanelRequest, reportingCik, stockSymbol]);
 
   const recentTradesLimit = typeof trades.limit === "number" && trades.limit > 0 ? trades.limit : RECENT_TRADES_PAGE_SIZE;
   const recentTradesPageValue = typeof trades.page === "number" && trades.page >= 0 ? trades.page : recentTradesPage;
