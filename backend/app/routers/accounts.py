@@ -18,12 +18,12 @@ from zoneinfo import ZoneInfo
 
 import requests
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import String, case, cast, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.services import founding
+from app.services import founding, marketing_consent as marketing
 from app.auth import (
     SESSION_COOKIE_NAME,
     attach_legacy_watchlists_to_user,
@@ -104,7 +104,20 @@ class LoginPayload(BaseModel):
     admin_token: str | None = Field(default=None, max_length=240)
 
 
+class MarketingPreferencePayload(BaseModel):
+    account_id: int
+    opted_in: StrictBool
+    revision: int = Field(ge=0)
+    version: str | None = Field(default=None, max_length=64)
+
+
+class GoogleRegistrationPayload(BaseModel):
+    return_to: str | None = None
+    marketing_notice: str = Field(min_length=64, max_length=64)
+
+
 class RegisterPayload(BaseModel):
+    marketing_notice: str | None = Field(default=None, max_length=64)
     name: str | None = Field(default=None, max_length=160)
     first_name: str = Field(default="", max_length=80)
     last_name: str = Field(default="", max_length=80)
@@ -4157,6 +4170,8 @@ def register(payload: RegisterPayload, response: Response = None, db: Session = 
     user.password_reset_token_hash = None
     user.password_reset_expires_at = None
     verification_token = _issue_email_verification(db, user)
+    if is_new_user:
+        marketing.signup(db, user, payload.marketing_notice, "registration")
     user.last_seen_at = datetime.now(timezone.utc)
     attach_legacy_watchlists_to_user(db, user)
     db.commit()
@@ -4337,6 +4352,15 @@ def _request_from_token(token: str) -> Request:
 
 @router.get("/auth/google/start")
 def google_auth_start(return_to: str | None = None, db: Session = Depends(get_db), request: Request = None):
+    return _google_authorization(return_to, db, request)
+
+
+@router.post("/auth/google/start")
+def google_registration(payload: GoogleRegistrationPayload, db: Session = Depends(get_db), request: Request = None):
+    return _google_authorization(payload.return_to, db, request, payload.marketing_notice)
+
+
+def _google_authorization(return_to, db, request, marketing_notice=None):
     client_id = _google_client_id(db, prefer_env=True)
     if not client_id:
         _log_auth_diagnostic("google_start", "rejected", "oauth_not_configured", request)
@@ -4346,6 +4370,7 @@ def google_auth_start(return_to: str | None = None, db: Session = Depends(get_db
         {
             "kind": "google_oauth_state",
             "return_to": safe_return_to,
+            **({"marketing_notice": marketing_notice} if marketing_notice else {}),
             "exp": int(time.time()) + 600,
         }
     )
@@ -4497,6 +4522,8 @@ def google_auth_callback(payload: GoogleCallbackPayload, response: Response = No
     claims = _verify_google_claims(db, _decode_jwt_payload(id_token), expected_client_id=client_id)
     is_new_user = not _google_user_exists_for_claims(db, claims)
     user = upsert_google_user(db, claims, expected_client_id=client_id)
+    if is_new_user:
+        marketing.signup(db, user, parsed_state.get("marketing_notice"), "google")
     db.commit()
     db.refresh(user)
     if is_new_user:
@@ -4521,6 +4548,33 @@ def me(request: Request, db: Session = Depends(get_db)):
         "user": serialize_user_self_profile(user) if user else None,
         "entitlements": entitlement_payload(entitlements, user=user),
     }
+
+
+@router.get("/marketing/email-notice")
+def marketing_notice(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"notice": marketing.notice()}
+
+
+@router.get("/account/marketing-email")
+def marketing_preference(request: Request, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    user = current_user(db, request, required=True)
+    return marketing.preference(db, user)
+
+
+@router.patch("/account/marketing-email", dependencies=[Depends(rate_limit_notification_mutation)])
+def update_marketing_preference(payload: MarketingPreferencePayload, request: Request,
+                                response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    user = current_user(db, request, required=True)
+    if user.id != payload.account_id:
+        raise HTTPException(409, "Your signed-in account changed. Refresh and try again.")
+    marketing.record(db, user, enabled=payload.opted_in, source="settings",
+                     version=payload.version, revision=payload.revision)
+    result = marketing.preference(db, user)
+    db.commit()
+    return result
 
 
 @router.get("/account/settings")
@@ -4654,6 +4708,8 @@ def delete_account(payload: DeleteAccountPayload, request: Request, response: Re
     token = secrets.token_urlsafe(32)
     token_hash = reset_token_hash(token)
 
+    if marketing.installed():
+        marketing.record(db, user, enabled=False, source="deletion")
     user.original_email = original_email
     user.email = _deleted_email_namespace(user, original_email)
     user.deleted_at = now

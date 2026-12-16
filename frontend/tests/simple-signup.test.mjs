@@ -14,17 +14,18 @@ function load(file, modules, globals = {}) {
 }
 const paths = load("lib/returnPaths.ts", {});
 const authRecovery = load("lib/authRecovery.ts", { "./returnPaths": paths }, { setTimeout, clearTimeout });
-function harness(returnTo) {
+function harness(returnTo, notice = null) {
+  const effects = [];
   let cursor = 0;
   const states = [], calls = [], navigation = [], events = [];
   const react = {
     useState(initial) { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = typeof value === "function" ? value(states[i]) : value; }]; },
-    useMemo: fn => fn(), useRef: value => ({ current: value }), useEffect() {},
+    useMemo: fn => fn(), useRef: value => ({ current: value }), useEffect(fn) { effects.push(fn); },
   };
   const { LoginRegisterPanel } = load("components/auth/LoginRegisterPanel.tsx", {
     react, "next/link": { default: () => null },
     "next/navigation": { useRouter: () => ({ replace: path => navigation.push(path), refresh() {} }), useSearchParams: () => new URLSearchParams("mode=register") },
-    "@/lib/api": { ApiError: class extends Error {}, register: async body => { calls.push(body); return {}; }, verifyAuthenticatedSession: async () => ({}), recordProductEvent() {}, getGoogleAuthUrl: async path => { calls.push({ google: path }); return { authorization_url: "https://example.com/oauth" }; } },
+    "@/lib/api": { getMarketingNotice: async () => ({ notice }), getMe: async () => ({ user: null }), ApiError: class extends Error {}, register: async body => { calls.push(body); return {}; }, verifyAuthenticatedSession: async () => ({}), recordProductEvent() {}, getGoogleAuthUrl: async (path, marketingNotice) => { calls.push({ google: path, marketingNotice }); return { authorization_url: "https://example.com/oauth" }; } },
     "@/lib/returnPaths": paths, "@/lib/campaignAttribution": { campaignParamKeys: [] },
     "@/lib/authRecovery": authRecovery,
     "@/lib/productAnalytics": { trackEvent: name => events.push(name) },
@@ -32,8 +33,39 @@ function harness(returnTo) {
   const nodes = tree => tree == null || typeof tree !== "object" ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)];
   const render = () => { cursor = 0; return nodes(LoginRegisterPanel({ returnTo })); };
   const set = (predicate, value) => render().find(predicate).props.onChange({ target: { value } });
-  return { render, set, calls, navigation, events };
+  const mount = async () => {
+    render();
+    for (const effect of effects.splice(0)) effect();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  return { render, mount, set, calls, navigation, events };
 }
+
+test("only affirmative registration includes the exact marketing notice for password or Google", async () => {
+  const notice = { version: "a".repeat(64), label: "Optional offers", details: "Test notice" };
+  for (const google of [true, false]) {
+    for (const choice of [true, false]) {
+      const h = harness("/pricing", notice);
+      await h.mount();
+      const box = h.render().find(n => n.props?.type === "checkbox");
+      assert.equal(box.props.checked, false);
+      assert.ok(h.render().some(n => n.props?.children === notice.details));
+      if (choice) box.props.onChange({ target: { checked: true } });
+      if (google) {
+        await h.render().find(n => n.type === "button" && Array.isArray(n.props.children) && n.props.children.includes("Continue with Google")).props.onClick();
+        assert.equal(h.calls[0].marketingNotice, choice ? notice.version : undefined);
+      } else {
+        h.set(n => n.props?.autoComplete === "email", "reader@example.com");
+        h.set(n => n.props?.autoComplete === "new-password", "Password123!");
+        await h.render().find(n => n.type === "form").props.onSubmit({ preventDefault() {} });
+        assert.equal(h.calls[0].marketing_notice, choice ? notice.version : undefined);
+      }
+    }
+  }
+  const off = harness();
+  await off.mount();
+  assert.ok(!off.render().some(n => n.props?.type === "checkbox"));
+});
 
 test("registration sends only email/password and opens the stock starting page", async () => {
   const h = harness();
@@ -70,6 +102,69 @@ const { default: WelcomePage } = load("app/welcome/page.tsx", {
   "@/lib/returnPaths": paths,
 });
 const { renderToStaticMarkup } = require("react-dom/server");
+test("registration links the terms and privacy notice separately from an optional marketing choice", async () => {
+  for (const notice of [null, { label: "Offers", details: "Example notice", version: "test" }]) {
+    const h = harness("/", notice);
+    await h.mount();
+    const nodes = h.render();
+    const disclosure = nodes.find(n => n.type === "p" && Array.isArray(n.props.children)
+      && n.props.children.includes("Marketing emails are optional."));
+    assert.ok(disclosure);
+    assert.deepEqual(Array.from(disclosure.props.children).filter(child => child?.props?.href)
+      .map(child => child.props.href), ["/terms", "/privacy"]);
+    assert.equal(nodes.filter(n => n.props?.type === "checkbox").length, notice ? 1 : 0);
+    assert.equal(h.calls.length, 0);
+  }
+  const modules = {
+    "@/components/landing/LegalPageShell": load("components/landing/LegalPageShell.tsx", {}),
+    "@/lib/marketingMetadata": {appPageMetadata: () => ({})},
+    "@/components/CookieSettingsButton": {CookieSettingsButton: () => null},
+  };
+  for (const page of ["terms", "privacy"]) {
+    const html = renderToStaticMarkup(await load("app/" + page + "/page.tsx", modules).default());
+    assert.match(html, /existing business relationship/);
+    assert.match(html, /stop marketing emails at any time in Account Settings/);
+    if (page === "terms") assert.match(html, /Accepting these Terms.*does not opt you in/);
+  }
+});
+
+test("a member can decline relationship-based marketing without previously opting in", async () => {
+  let cursor = 0;
+  const state = [], effects = [], saves = [];
+  const preference = {account_id: 2, verified: true, opted_in: false, notice: null, revision: 0, can_opt_out: true};
+  const { MarketingEmailPreference } = load("components/auth/MarketingEmailPreference.tsx", {
+    react: {
+      useState(initial) {
+        const i = cursor++;
+        if (!(i in state)) state[i] = initial;
+        return [state[i], value => { state[i] = value; }];
+      },
+      useEffect(fn) { effects.push(fn); },
+    },
+    "@/lib/api": {
+      getMarketingPreference: async () => preference,
+      saveMarketingPreference: async (current, enabled) => {
+        saves.push([current.account_id, enabled]);
+        return {...current, can_opt_out: false, revision: 1};
+      },
+    },
+  });
+  const render = () => { cursor = 0; return MarketingEmailPreference(); };
+  assert.equal(render(), null);
+  effects[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  const panel = render();
+  assert.doesNotMatch(renderToStaticMarkup(panel), /checkbox/);
+  const button = panel.props.children.find(child => child?.type === "div").props.children.find(child => child?.type === "button");
+  assert.equal(button.props.children, "Do not send me marketing emails");
+  button.props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(saves, [[2, false]]);
+  const html = renderToStaticMarkup(render());
+  assert.match(html, /unsubscribed from marketing emails/);
+  assert.doesNotMatch(html, /<button/);
+});
+
 test("welcome resumes the selected stock and preserves follow, attribution and tab intent", async () => {
   for (const ticker of ["NVDA", "BRK.B", "BRK-B"]) {
     const target = `/ticker/${ticker}?follow=1&utm_source=reddit#research`;
