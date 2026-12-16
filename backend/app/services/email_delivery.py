@@ -444,6 +444,7 @@ def _send_with_postmark(
     body_html: str | None,
     attachments: list[dict[str, str]] | None = None,
     provider_idempotency_key: str | None = None,
+    founding_broadcast: bool = False,
 ) -> str | None:
     payload: dict[str, Any] = {
         "From": from_value,
@@ -452,6 +453,8 @@ def _send_with_postmark(
         "TextBody": body_text,
         "MessageStream": "outbound",
     }
+    if founding_broadcast:
+        payload.update(MessageStream="broadcast", Tag="founding_1", TrackLinks="HtmlAndText", TrackOpens=False)
     if body_html:
         payload["HtmlBody"] = body_html
     if reply_to:

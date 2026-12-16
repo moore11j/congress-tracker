@@ -99,6 +99,11 @@ export function PremiumResearchGate({
       properties: paywallProperties(entitlement, articleSlug, tickers, analytics, { plan: checkoutPlan, billing_interval: "monthly", required_plan: checkoutPlan }),
     });
     try {
+      const offer = await fetch("/api/billing/founding-member", { cache: "no-store" }).then(r => r.ok ? r.json() : null);
+      if (offer?.visible) {
+        window.location.href = "/pricing?interval=monthly&returnTo=" + encodeURIComponent(returnTo);
+        return;
+      }
       const session = await createCheckoutSession("monthly", checkoutPlan, returnTo);
       if (session.url) {
         window.location.href = session.url;

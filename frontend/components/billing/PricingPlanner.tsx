@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createCustomerPortalSession, getMe, getPlanConfig, refreshBillingSubscription, type AccountUser, type PlanConfig, type PlanConfigFeature, type PlanConfigTier, type PlanPrice } from "@/lib/api";
+import { Deadline, money, terms, useFounding, type Offer } from "./FoundingMember";
+import { trackEvent } from "@/lib/productAnalytics";
 import { PricingActions } from "@/components/billing/PricingActions";
 import type { Entitlements } from "@/lib/entitlements";
 import { planBenefits, pricingFeatureCopy, emailAccessCopy, futureFeaturesCopy } from "@/lib/planBenefits";
@@ -169,6 +171,17 @@ export function PricingPlanner({ config }: { config: PlanConfig }) {
   const [accountUser, setAccountUser] = useState<AccountUser | null>(null);
   const [accountEntitlements, setAccountEntitlements] = useState<Entitlements | null>(null);
   const [accountLoading, setAccountLoading] = useState(true);
+  const offer = useFounding();
+  const promotion = !accountLoading && offer && offer.account === (accountUser?.id ?? null) &&
+    (!accountUser || accountEntitlements?.effective_tier === "free") &&
+    (["premium", "pro"] as const).every(tier => {
+      const price = priceFor(activeConfig, tier, "monthly");
+      return price?.currency.toUpperCase() === "USD" && price.amount_cents === offer.regular[tier];
+    }) ? offer : null;
+  const visible = billingInterval === "monthly" ? promotion : null;
+  useEffect(() => {
+    if (visible) trackEvent("upgrade_prompt_viewed", { placement: "founding_pricing" });
+  }, [Boolean(visible)]);
   const [portalStatus, setPortalStatus] = useState<string | null>(null);
 
   useEffect(() => {
@@ -252,7 +265,7 @@ export function PricingPlanner({ config }: { config: PlanConfig }) {
                 onClick={() => setBillingInterval(interval)}
                 className={`rounded-md px-4 py-2 transition ${billingInterval === interval ? "bg-emerald-300 text-slate-950" : "hover:text-white"}`}
               >
-                {interval === "monthly" ? "Monthly" : "Annual · save"}
+                {interval === "monthly" ? "Monthly" : promotion ? "Annual · regular pricing" : "Annual · save"}
               </button>
             ))}
           </div>
@@ -276,10 +289,15 @@ export function PricingPlanner({ config }: { config: PlanConfig }) {
           </div>
         ) : null}
 
+        {visible && <div className="mt-5 rounded-lg border border-emerald-300/35 bg-emerald-950/40 p-4 text-sm leading-6 text-slate-200">
+          <p className="font-semibold text-emerald-200">Founding Member Offer · 14 days free, then 50% off each month while subscribed. <Deadline offer={visible} /></p>
+          <p className="mt-1">{terms}</p>
+        </div>}
         <div className="mt-5 grid gap-3 lg:grid-cols-3">
           {planOrder.map((tier) => (
             <PlanCard
               key={tier}
+              offer={visible}
               config={activeConfig}
               tier={tier}
               billingInterval={billingInterval}
@@ -334,6 +352,7 @@ export function PricingPlanner({ config }: { config: PlanConfig }) {
 }
 
 function PlanCard({
+  offer,
   config,
   tier,
   billingInterval,
@@ -342,6 +361,7 @@ function PlanCard({
   accountEntitlements,
   accountLoading,
 }: {
+  offer: Offer | null;
   config: PlanConfig;
   tier: PlanTier;
   billingInterval: BillingInterval;
@@ -355,6 +375,7 @@ function PlanCard({
   const annual = priceFor(config, tier, "annual");
   const savings = billingInterval === "annual" ? annualSavingsLabel(monthly, annual) : null;
   const equivalent = billingInterval === "annual" && tier !== "free" ? monthlyEquivalent(annual) : null;
+  const discounted = tier !== "free" && offer ? money(offer.monthly[tier]) : null;
   const highlighted = tier === "premium";
 
   return (
@@ -366,11 +387,16 @@ function PlanCard({
       </div>
       <p className="mt-2 min-h-[48px] text-sm leading-6 text-slate-300">{planBenefits[tier].purpose}</p>
       <ul className="mt-3 space-y-2 text-sm leading-6 text-slate-400">{planBenefits[tier].benefits.map(benefit => <li key={benefit}>✓ {benefit}</li>)}</ul>
-      <div className="mt-4 flex items-end gap-2">
-        <span className="text-4xl font-semibold text-white">{formatMoney(price)}</span>
+      {discounted && <div className="mt-4 flex flex-wrap gap-2 text-[11px] font-bold tracking-wide text-emerald-200">
+        <span className="rounded bg-emerald-300/10 px-2 py-1">50% OFF — FOUNDING MEMBER</span>
+        <span className="rounded bg-emerald-300 px-2 py-1 text-slate-950">14 DAYS FREE</span>
+      </div>}
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        {discounted && <s className="pb-1 text-base text-slate-400">{formatMoney(price)}</s>}
+        <span className="text-4xl font-semibold text-white">{discounted ?? formatMoney(price)}</span>
         <span className="pb-1 text-sm text-slate-500">{tier === "free" ? "forever" : billingInterval === "annual" ? "/yr" : "/mo"}</span>
       </div>
-      {savings ? <div className="mt-2 inline-flex rounded-md border border-emerald-300/25 bg-emerald-300/10 px-2 py-1 text-xs font-semibold text-emerald-100">{savings}</div> : null}
+      {savings ? <div className="mt-2 inline-flex rounded-md border border-emerald-300/25 bg-emerald-300/10 px-2 py-1 text-xs font-semibold text-emerald-100">{savings} vs. regular monthly pricing</div> : null}
       {equivalent ? <p className="mt-2 text-xs text-slate-400">{equivalent}/mo billed annually</p> : null}
 
       <div className="mt-4 grid grid-cols-2 gap-2">
@@ -388,6 +414,7 @@ function PlanCard({
 
       <div className="mt-4">
         <PricingActions
+          trial={!!discounted}
           billingInterval={billingInterval}
           tier={tier}
           ctaLabel={tier === "free" ? "Get started" : `Upgrade to ${tier === "pro" ? "Pro" : "Premium"}`}

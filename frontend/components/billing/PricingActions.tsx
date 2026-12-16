@@ -1,5 +1,7 @@
 "use client";
 
+import { trackEvent } from "@/lib/productAnalytics";
+import { trialLabel } from "./FoundingMember";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -11,6 +13,7 @@ type PricingActionsProps = {
   billingInterval?: "monthly" | "annual";
   tier?: "free" | "premium" | "pro";
   ctaLabel?: string;
+  trial?: boolean;
   user: AccountUser | null;
   entitlements: Entitlements | null;
   accountLoading?: boolean;
@@ -63,7 +66,7 @@ function checkoutConflictRedirectPath(error: unknown): string | null {
     : "/account/billing";
 }
 
-export function PricingActions({ billingInterval = "monthly", tier = "premium", ctaLabel, user, entitlements, accountLoading = false }: PricingActionsProps) {
+export function PricingActions({ billingInterval = "monthly", tier = "premium", trial = false, ctaLabel, user, entitlements, accountLoading = false }: PricingActionsProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [loading, setLoading] = useState(false);
@@ -82,7 +85,10 @@ export function PricingActions({ billingInterval = "monthly", tier = "premium", 
     ? "Current plan"
     : accountLoading
       ? "Checking plan"
-      : labelForAction(planAction, tier);
+      : trial && currentTier === "free" ? trialLabel : labelForAction(planAction, tier);
+  const trackTrial = () => {
+    if (trial) trackEvent("upgrade_prompt_clicked", { placement: "founding_pricing", target_plan: tier, billing_interval: billingInterval });
+  };
   const pricingPath = `${pathname || "/pricing"}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`;
   const returnTo = safeAppReturnPath(searchParams.get("returnTo") ?? searchParams.get("return_to"), "");
   const signupQuery = new URLSearchParams(searchParams.toString());
@@ -96,6 +102,7 @@ export function PricingActions({ billingInterval = "monthly", tier = "premium", 
       setStatus("Please verify your email before upgrading with Stripe.");
       return;
     }
+    trackTrial();
     setLoading(true);
     setStatus(null);
     try {
@@ -112,7 +119,7 @@ export function PricingActions({ billingInterval = "monthly", tier = "premium", 
         window.location.href = "/account/billing";
         return;
       }
-      const session = await createCheckoutSession(billingInterval, tier, returnTo || undefined);
+      const session = await createCheckoutSession(billingInterval, tier, returnTo || undefined, trial);
       if (session.url) {
         window.location.href = session.url;
         return;
@@ -146,9 +153,10 @@ export function PricingActions({ billingInterval = "monthly", tier = "premium", 
     return (
       <Link
         href={loginHref}
+        onClick={trackTrial}
         className="inline-flex w-full items-center justify-center rounded-lg border border-emerald-300/40 bg-emerald-300/15 px-4 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-300/20"
       >
-        {ctaLabel ?? "Login / Register"}
+        {trial ? trialLabel : ctaLabel ?? "Login / Register"}
       </Link>
     );
   }
@@ -169,21 +177,21 @@ export function PricingActions({ billingInterval = "monthly", tier = "premium", 
       >
         {buttonLabel}
       </button>
-      {status ? <CheckoutStatus status={status} /> : null}
+      {status ? <CheckoutStatus status={status} trial={trial} /> : null}
     </div>
   );
 }
 
-function CheckoutStatus({ status }: { status: string }) {
+function CheckoutStatus({ status, trial }: { status: string; trial: boolean }) {
   if (status !== billingLocationRequiredMessage) {
     return <p className="mt-2 text-sm text-slate-400">{status}</p>;
   }
 
   return (
     <p className="mt-2 text-sm text-slate-400">
-      {status}{" "}
+      {trial ? "Save your billing location for tax calculation, then return to choose your trial." : status}{" "}
       <Link
-        href="/account/settings"
+        href={trial ? "/account/settings?from=founding_1#billing-location" : "/account/settings"}
         className="font-semibold text-emerald-200 underline decoration-emerald-200/50 underline-offset-4 transition hover:text-emerald-100"
       >
         Add it in Account Settings.

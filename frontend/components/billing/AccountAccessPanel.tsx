@@ -74,9 +74,11 @@ export function AccountAccessPanel() {
         })
         .catch(() => undefined);
     };
+    window.addEventListener("walnut:billing-synced", refreshAccount);
     window.addEventListener("pageshow", refreshAccount);
     document.addEventListener("visibilitychange", refreshAccount);
     return () => {
+      window.removeEventListener("walnut:billing-synced", refreshAccount);
       window.removeEventListener("pageshow", refreshAccount);
       document.removeEventListener("visibilitychange", refreshAccount);
     };
