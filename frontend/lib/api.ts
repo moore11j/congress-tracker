@@ -2711,7 +2711,33 @@ export async function verifyAuthenticatedSession(source = "auth-login"): Promise
   return response;
 }
 
+export type MarketingNotice = { label: string; details: string; version: string };
+export type MarketingPreference = {
+  account_id: number;
+  notice: MarketingNotice | null;
+  opted_in: boolean;
+  verified: boolean;
+  revision: number;
+};
+
+export function getMarketingNotice() {
+  return fetchJson<{ notice: MarketingNotice | null }>(buildApiUrl("/api/marketing/email-notice"), { cache: "no-store" });
+}
+
+export function getMarketingPreference() {
+  return fetchJson<MarketingPreference>(buildApiUrl("/api/account/marketing-email"), { cache: "no-store" });
+}
+
+export function saveMarketingPreference(current: MarketingPreference, optedIn: boolean) {
+  return fetchJson<MarketingPreference>(buildApiUrl("/api/account/marketing-email"), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ account_id: current.account_id, opted_in: optedIn, revision: current.revision, version: optedIn ? current.notice?.version : null }),
+  });
+}
+
 export async function register(payload: {
+  marketing_notice?: string;
   first_name?: string;
   last_name?: string;
   email: string;
@@ -2736,7 +2762,14 @@ export async function register(payload: {
   return response;
 }
 
-export async function getGoogleAuthUrl(returnTo = "/?mode=all"): Promise<{ authorization_url: string; state: string }> {
+export async function getGoogleAuthUrl(returnTo = "/?mode=all", marketingNotice?: string): Promise<{ authorization_url: string; state: string }> {
+  if (marketingNotice) {
+    return fetchJson(buildApiUrl("/api/auth/google/start"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ return_to: returnTo, marketing_notice: marketingNotice }),
+    });
+  }
   return fetchJson<{ authorization_url: string; state: string }>(
     buildApiUrl("/api/auth/google/start", { return_to: returnTo }),
   );

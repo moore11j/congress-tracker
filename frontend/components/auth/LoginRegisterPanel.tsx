@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, getGoogleAuthUrl, getMe, login, recordProductEvent, register, requestPasswordReset, verifyAuthenticatedSession } from "@/lib/api";
+import { ApiError, getGoogleAuthUrl, getMarketingNotice, type MarketingNotice, getMe, login, recordProductEvent, register, requestPasswordReset, verifyAuthenticatedSession } from "@/lib/api";
 import { rememberGoogleReturnPath, withAuthTimeout } from "@/lib/authRecovery";
 import { defaultPostLoginPath, reactivatedBillingPath, safeAppReturnPath } from "@/lib/returnPaths";
 import { campaignParamKeys } from "@/lib/campaignAttribution";
@@ -95,6 +95,18 @@ export function LoginRegisterPanel({
   const [mode, setMode] = useState<Mode>(requestedMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [notice, setNotice] = useState<MarketingNotice | null>(null);
+  const [optIn, setOptIn] = useState(false);
+  const marketingNotice = mode === "register" && optIn ? notice?.version : undefined;
+  useEffect(() => {
+    let active = true;
+    setOptIn(false);
+    setNotice(null);
+    if (mode === "register") {
+      void getMarketingNotice().then(result => { if (active) setNotice(result.notice); }).catch(() => undefined);
+    }
+    return () => { active = false; };
+  }, [mode]);
   const [showPassword, setShowPassword] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const signupReturnPath = safeAppReturnPath(resolvedReturnTo, "/welcome");
@@ -176,7 +188,7 @@ export function LoginRegisterPanel({
       let destination = nextPath;
       if (mode === "register") {
         trackEvent("signup_submitted", { method: "password" });
-        await register({ email: email.trim(), password });
+        await register({ email: email.trim(), password, ...(marketingNotice ? { marketing_notice: marketingNotice } : {}) });
         destination = signupPath;
         recordSignupCompleteEvents(signupReturnPath);
       } else {
@@ -210,7 +222,7 @@ export function LoginRegisterPanel({
     try {
       const destination = mode === "register" ? signupPath : nextPath;
       rememberGoogleReturnPath(destination);
-      const response = await withAuthTimeout(getGoogleAuthUrl(destination), 15_000);
+      const response = await withAuthTimeout(getGoogleAuthUrl(destination, marketingNotice), 15_000);
       setLoadingLabel("Opening Google...");
       window.location.href = response.authorization_url;
     } catch (error) {
@@ -265,6 +277,20 @@ export function LoginRegisterPanel({
             Register
           </button>
         </div>
+
+        {mode === "register" && notice && (
+          <div className="mt-5 rounded-lg border border-white/10 bg-slate-950/50 p-4">
+            <label className="flex cursor-pointer items-start gap-3 text-sm font-medium leading-5 text-slate-100">
+              <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-emerald-300" autoComplete="off"
+                aria-describedby="signup-marketing-details" disabled={loading} checked={optIn}
+                onChange={event => setOptIn(event.target.checked)} />
+              {notice.label}
+            </label>
+            <p id="signup-marketing-details" className="mt-2 break-words text-xs leading-5 text-slate-300">
+              {notice.details}
+            </p>
+          </div>
+        )}
 
         <button
           type="button"

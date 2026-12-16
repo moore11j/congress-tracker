@@ -3,7 +3,7 @@ import { CookieSettingsButton } from "@/components/CookieSettingsButton";
 import { LegalPageShell, LegalSection } from "@/components/landing/LegalPageShell";
 import { appPageMetadata } from "@/lib/marketingMetadata";
 
-const lastUpdated = "June 4, 2026";
+const lastUpdated = "December 15, 2026";
 
 export const metadata: Metadata = appPageMetadata("/privacy", {
   title: "Privacy Policy | Walnut Market Terminal",
@@ -33,6 +33,7 @@ export default async function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="4. Email Notifications and Preferences">
+        <p>When you choose to receive Walnut Markets offers and product updates, we record your choice, the address it applies to as a hash, the wording shown, when you chose and where you opted in. You can withdraw at any time in Account Settings or through the unsubscribe link in a marketing email. We keep a record of withdrawals to honor them. Marketing preferences are separate from monitoring alerts and account emails.</p>
         <p>If you enable email notifications, we use your email address and selected watchlists, saved screens, or preferences to send alerts or digests. You can change notification preferences in the service or by using unsubscribe controls where available.</p>
       </LegalSection>
 

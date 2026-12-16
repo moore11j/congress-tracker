@@ -14,17 +14,18 @@ function load(file, modules, globals = {}) {
 }
 const paths = load("lib/returnPaths.ts", {});
 const authRecovery = load("lib/authRecovery.ts", { "./returnPaths": paths }, { setTimeout, clearTimeout });
-function harness(returnTo) {
+function harness(returnTo, notice = null) {
+  const effects = [];
   let cursor = 0;
   const states = [], calls = [], navigation = [], events = [];
   const react = {
     useState(initial) { const i = cursor++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = typeof value === "function" ? value(states[i]) : value; }]; },
-    useMemo: fn => fn(), useRef: value => ({ current: value }), useEffect() {},
+    useMemo: fn => fn(), useRef: value => ({ current: value }), useEffect(fn) { effects.push(fn); },
   };
   const { LoginRegisterPanel } = load("components/auth/LoginRegisterPanel.tsx", {
     react, "next/link": { default: () => null },
     "next/navigation": { useRouter: () => ({ replace: path => navigation.push(path), refresh() {} }), useSearchParams: () => new URLSearchParams("mode=register") },
-    "@/lib/api": { ApiError: class extends Error {}, register: async body => { calls.push(body); return {}; }, verifyAuthenticatedSession: async () => ({}), recordProductEvent() {}, getGoogleAuthUrl: async path => { calls.push({ google: path }); return { authorization_url: "https://example.com/oauth" }; } },
+    "@/lib/api": { getMarketingNotice: async () => ({ notice }), getMe: async () => ({ user: null }), ApiError: class extends Error {}, register: async body => { calls.push(body); return {}; }, verifyAuthenticatedSession: async () => ({}), recordProductEvent() {}, getGoogleAuthUrl: async (path, marketingNotice) => { calls.push({ google: path, marketingNotice }); return { authorization_url: "https://example.com/oauth" }; } },
     "@/lib/returnPaths": paths, "@/lib/campaignAttribution": { campaignParamKeys: [] },
     "@/lib/authRecovery": authRecovery,
     "@/lib/productAnalytics": { trackEvent: name => events.push(name) },
@@ -32,8 +33,39 @@ function harness(returnTo) {
   const nodes = tree => tree == null || typeof tree !== "object" ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)];
   const render = () => { cursor = 0; return nodes(LoginRegisterPanel({ returnTo })); };
   const set = (predicate, value) => render().find(predicate).props.onChange({ target: { value } });
-  return { render, set, calls, navigation, events };
+  const mount = async () => {
+    render();
+    for (const effect of effects.splice(0)) effect();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  return { render, mount, set, calls, navigation, events };
 }
+
+test("only affirmative registration includes the exact marketing notice for password or Google", async () => {
+  const notice = { version: "a".repeat(64), label: "Optional offers", details: "Test notice" };
+  for (const google of [true, false]) {
+    for (const choice of [true, false]) {
+      const h = harness("/pricing", notice);
+      await h.mount();
+      const box = h.render().find(n => n.props?.type === "checkbox");
+      assert.equal(box.props.checked, false);
+      assert.ok(h.render().some(n => n.props?.children === notice.details));
+      if (choice) box.props.onChange({ target: { checked: true } });
+      if (google) {
+        await h.render().find(n => n.type === "button" && Array.isArray(n.props.children) && n.props.children.includes("Continue with Google")).props.onClick();
+        assert.equal(h.calls[0].marketingNotice, choice ? notice.version : undefined);
+      } else {
+        h.set(n => n.props?.autoComplete === "email", "reader@example.com");
+        h.set(n => n.props?.autoComplete === "new-password", "Password123!");
+        await h.render().find(n => n.type === "form").props.onSubmit({ preventDefault() {} });
+        assert.equal(h.calls[0].marketing_notice, choice ? notice.version : undefined);
+      }
+    }
+  }
+  const off = harness();
+  await off.mount();
+  assert.ok(!off.render().some(n => n.props?.type === "checkbox"));
+});
 
 test("registration sends only email/password and opens the stock starting page", async () => {
   const h = harness();
