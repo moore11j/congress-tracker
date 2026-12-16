@@ -89,6 +89,84 @@ def test_waiting_chart_cannot_be_overtaken_by_new_alpha_request():
     asyncio.run(scenario())
 
 
+def test_public_pair_can_wait_without_blocking_other_requests_or_growing_the_queue():
+    async def scenario():
+        handler, gate, _ = middleware()
+        errors = []
+        handler.__globals__["_log_request_attribution"] = lambda req, **kw: errors.append(kw)
+        path = "/api/insiders/123/trades"
+        assert gate.acquire(False) and gate.acquire(False)
+        entered = 0
+
+        async def ok(req):
+            nonlocal entered
+            entered += 1
+            return JSONResponse({"complete": True})
+
+        waiting = [asyncio.create_task(handler(request(path, "ssr"), ok)) for _ in range(2)]
+        await asyncio.sleep(.01)
+        assert not entered
+        overflow = await handler(request(path, "ssr"), ok)
+        assert overflow.status_code == 503 and overflow.headers["retry-after"] == "10"
+        assert overflow.headers["cache-control"] == "no-store"
+        assert [(e["status_code"], e["reason"]) for e in errors] == [(503, "public_profile_capacity")]
+        assert not entered and all(not t.done() for t in waiting)
+        for req in (request("/ready"), request(path, "ssr", "logged_in"), request(path)):
+            assert (await handler(req, ok)).status_code == 200
+        gate.release()
+        assert [r.status_code for r in await asyncio.gather(*waiting)] == [200, 200]
+        assert entered == 5
+        gate.release()
+        assert gate.acquire(False) and gate.acquire(False) and not gate.acquire(False)
+    asyncio.run(scenario())
+
+
+def test_public_timeout_is_attributed_without_opening_db_or_leaking_a_permit():
+    async def scenario():
+        handler, gate, _ = middleware()
+        errors = []
+        handler.__globals__["_log_request_attribution"] = lambda req, **kw: errors.append(kw)
+        assert gate.acquire(False) and gate.acquire(False)
+        async def forbidden(req):
+            raise AssertionError("saturated request reached the handler")
+        pending = asyncio.create_task(handler(request("/api/insiders/1/summary", "ssr"), forbidden))
+        await asyncio.sleep(.01)
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+        assert not errors
+        response = await handler(request("/api/insiders/2/summary", "ssr"), forbidden)
+        assert response.status_code == 503
+        assert len(errors) == 1 and errors[0]["duration_ms"] >= 100
+        assert errors[0]["reason"] == "public_profile_capacity"
+        gate.release()
+        gate.release()
+        assert await acquire_without_blocking(gate, 0)
+        assert await acquire_without_blocking(gate, 0)
+        assert not await acquire_without_blocking(gate, 0)
+    asyncio.run(scenario())
+
+
+def test_ssr_wait_does_not_extend_the_heavy_request_budget():
+    async def scenario():
+        handler, gate, heavy = middleware()
+        ns = handler.__globals__
+        ns["classify_request"] = lambda *a: Priority.HEAVY
+        waits = []
+        async def acquire(sem, timeout, **kwargs):
+            waits.append(timeout)
+            if sem is gate:
+                await asyncio.sleep(.03)
+                return sem.acquire(False)
+            assert sem is heavy
+            return False
+        ns["acquire_without_blocking"] = acquire
+        response = await handler(request("/api/insiders/1/summary", "ssr"), None)
+        assert response.status_code == 503
+        assert len(waits) == 2 and 0 <= waits[1] <= waits[0] - .02
+        assert gate.acquire(False) and gate.acquire(False) and not gate.acquire(False)
+    asyncio.run(scenario())
+
+
 def test_expired_chart_does_not_take_a_permit_after_event_loop_stall():
     async def scenario():
         gate = threading.BoundedSemaphore(1)
