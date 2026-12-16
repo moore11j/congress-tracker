@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 type ScrollAffordanceState = {
   canScrollLeft: boolean;
   canScrollRight: boolean;
 };
 
-export function useHorizontalScrollAffordance<T extends HTMLElement>() {
+export function useHorizontalScrollAffordance<T extends HTMLElement>(containerRef?: RefObject<HTMLElement | null>) {
   const scrollRef = useRef<T | null>(null);
   const [state, setState] = useState<ScrollAffordanceState>({
     canScrollLeft: false,
@@ -19,12 +19,13 @@ export function useHorizontalScrollAffordance<T extends HTMLElement>() {
     if (!node) return;
 
     const maxScrollLeft = node.scrollWidth - node.clientWidth;
-    const canScroll = maxScrollLeft > 2;
+    // Exclude space reserved for the buttons when deciding if they're still needed.
+    const canScroll = node.scrollWidth - (containerRef?.current?.clientWidth ?? node.clientWidth) > 2;
     setState({
       canScrollLeft: canScroll && node.scrollLeft > 2,
       canScrollRight: canScroll && maxScrollLeft - node.scrollLeft > 2,
     });
-  }, []);
+  }, [containerRef]);
 
   const scrollByPage = useCallback((direction: -1 | 1) => {
     const node = scrollRef.current;
@@ -74,11 +75,13 @@ export function HorizontalScrollIndicators({
   onScrollLeft,
   onScrollRight,
   ariaControls,
+  scrollLabel = "tabs",
 }: ScrollAffordanceState & {
   className?: string;
   onScrollLeft?: () => void;
   onScrollRight?: () => void;
   ariaControls?: string;
+  scrollLabel?: string;
 }) {
   if (onScrollLeft && onScrollRight) {
     return (
@@ -87,7 +90,7 @@ export function HorizontalScrollIndicators({
           <button
             key={direction}
             type="button"
-            aria-label={`Scroll tabs ${direction}`}
+            aria-label={`Scroll ${scrollLabel} ${direction}`}
             aria-controls={ariaControls}
             disabled={direction === "left" ? !canScrollLeft : !canScrollRight}
             onClick={direction === "left" ? onScrollLeft : onScrollRight}
