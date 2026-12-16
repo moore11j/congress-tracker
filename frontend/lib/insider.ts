@@ -1,3 +1,5 @@
+export const INSIDER_PERFORMANCE_DAYS = "365";
+
 const CIK_PATTERN = /^\d{10}$/;
 const UNKNOWN_SLUG_PREFIXES = ["unknown-insider", "unknown", "insider"];
 const PREFERRED_INSIDER_NAMES = new Map<string, string>([

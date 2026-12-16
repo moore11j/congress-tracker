@@ -10,6 +10,7 @@ import { InsiderProfileHeaderClient } from "@/components/insider/InsiderProfileH
 import { ShareLinks } from "@/components/member/ShareLinks";
 import { AddWatchlistTarget } from "@/components/watchlists/AddWatchlistTarget";
 import {
+  INSIDER_PERFORMANCE_DAYS,
   reportingCikFromInsiderSlug,
 } from "@/lib/insider";
 import { resolveWikipediaHeadshot } from "@/lib/wikipediaHeadshot";
@@ -275,12 +276,15 @@ export default async function InsiderPage({ params, searchParams }: Props) {
     role: roleText,
     symbol: stockSymbol,
   });
-  const initialAlphaSummary = await getInsiderAlphaSummary(reportingCik, {
-    lookback_days: lookbackDays,
-    issuer: normalizedIssuer,
-    source: "InsiderProfileInitialAlpha",
-    stalePageCache: publicStalePageCache,
-  }).catch(() => undefined);
+  // The performance panel ignores seeds outside its own initial lookback.
+  const initialAlphaSummary = lookbackDays === Number(INSIDER_PERFORMANCE_DAYS)
+    ? await getInsiderAlphaSummary(reportingCik, {
+        lookback_days: lookbackDays,
+        issuer: normalizedIssuer,
+        source: "InsiderProfileInitialAlpha",
+        stalePageCache: publicStalePageCache,
+      }).catch(() => undefined)
+    : undefined;
   const initialTrades = publicProfile.trades ?? undefined;
   const initialBuyCount = initialTrades?.items.filter((trade) => {
     const value = (trade.trade_type ?? trade.tradeType ?? "").toLowerCase();

@@ -11,6 +11,13 @@ on:
       - "backend/app/services/data_enrichment_queue.py"
       - "backend/app/routers/events.py"
       - "backend/tests/test_insider_profile_lookback_validation.py"
+      - "backend/app/request_admission.py"
+      - "backend/tests/test_request_admission.py"
+      - "backend/tests/test_request_priority.py"
+      - "frontend/app/insider/**"
+      - "frontend/lib/insider.ts"
+      - "frontend/tests/insider-seo.test.mjs"
+      - "frontend/tests/insider-chart-toggle.test.mjs"
       - "backend/tests/test_insider_scoped_profiles.py"
       - "backend/tests/test_priority_ticker_prewarm.py"
       - "backend/tests/test_ticker_bundle_preparation_receipt.py"
@@ -62,7 +69,7 @@ jobs:
           tests/test_outcome_horizon_price_reads.py tests/test_institutional_price_boundaries.py
           tests/test_confirmation_monitoring.py
           tests/test_insider_profile_lookback_validation.py tests/test_insider_scoped_profiles.py
-          tests/test_insider_page_consistency.py tests/test_insider_nonmarket_display.py tests/test_request_admission.py
+          tests/test_insider_page_consistency.py tests/test_insider_nonmarket_display.py tests/test_request_admission.py tests/test_request_priority.py
           tests/test_massive_digest_observations.py tests/test_email_digests.py
           tests/test_digest_source_integrity.py tests/test_top_ideas_digest.py
           -q --disable-warnings --junitxml=massive-price-results.xml
@@ -87,7 +94,7 @@ jobs:
       - working-directory: frontend
         run: npx tsc --noEmit --incremental false
       - working-directory: frontend
-        run: node --test tests/research-delayed-quotes.test.mjs tests/research-actions.test.mjs tests/research-market-prices.test.mjs tests/serial-panel-requests.test.mjs tests/insider-panel-effects.test.mjs tests/ticker-context-bundle.test.mjs tests/ticker-fetch-freshness.test.mjs
+        run: node --test tests/research-delayed-quotes.test.mjs tests/research-actions.test.mjs tests/research-market-prices.test.mjs tests/serial-panel-requests.test.mjs tests/insider-panel-effects.test.mjs tests/ticker-context-bundle.test.mjs tests/ticker-fetch-freshness.test.mjs tests/insider-chart-toggle.test.mjs tests/insider-seo.test.mjs
   postgres:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

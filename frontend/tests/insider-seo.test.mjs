@@ -52,6 +52,7 @@ function harness({ summary = publicSummary, trades = [trade], failure, auth = fa
         });
         if (name.startsWith("@/")) return load(`${name.slice(2)}.ts`);
         if (name.startsWith("./lib/")) return load(`${name.slice(2)}.ts`);
+        if (name === "./tickerSeo" && file.startsWith("lib/")) return load("lib/tickerSeo.ts");
         return require(name);
       },
     });

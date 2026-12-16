@@ -3,7 +3,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { createSerialRequestQueue } from "../lib/serialRequestQueue.ts";
+import { insiderPanelQueue } from "../lib/serialRequestQueue.ts";
+import { INSIDER_PERFORMANCE_DAYS } from "../lib/insider.ts";
 
 // Execute the component's actual hook/effect code without rendering child charts.
 // Browser layout, authentication transport and real-source acceptance remain separate.
@@ -29,7 +30,7 @@ function mount() {
     calls.push(args);
     return new Promise((resolve, reject) => pending.push({resolve, reject}));
   };
-  const context = vm.createContext({ AbortController, createSerialRequestQueue,
+  const context = vm.createContext({ AbortController, insiderPanelQueue, INSIDER_PERFORMANCE_DAYS,
     useState: initial => {
       const index = states.length; states.push(typeof initial === "function" ? initial() : initial);
       return [states[index], value => { states[index] = value; }];
@@ -47,6 +48,53 @@ function mount() {
   const cleanup = effects.map(fn => fn());
   return { calls, pending, states, cleanup };
 }
+
+test("remount waits for the previous chart and cancels an intermediate profile", async t => {
+  globalThis.document = {};
+  t.after(() => { delete globalThis.document; });
+  const old = mount();
+  for (let i = 0; i < 4; i++) { await tick(); old.pending[i].resolve({}); }
+  await tick();
+  assert.equal(old.calls[4][0], "chart");
+  old.cleanup.forEach(fn => fn());
+  const skipped = mount();
+  skipped.cleanup.forEach(fn => fn());
+  const next = mount();
+  await tick();
+  assert.equal(next.calls.length, 0);
+  old.pending[4].resolve({ obsolete: true });
+  await tick();
+  assert.equal(skipped.calls.length, 0);
+  assert.equal(next.calls.length, 1);
+  assert.equal(next.states.some(v => v?.obsolete), false);
+  next.cleanup.forEach(fn => fn());
+  next.pending[0].resolve({});
+  await tick();
+});
+
+test("server renders and different documents have independent queues", t => {
+  assert.notEqual(insiderPanelQueue(), insiderPanelQueue());
+  globalThis.document = {};
+  t.after(() => { delete globalThis.document; });
+  const first = insiderPanelQueue();
+  assert.equal(first, insiderPanelQueue());
+  globalThis.document = {};
+  assert.notEqual(first, insiderPanelQueue());
+});
+
+test("SSR only fetches the alpha seed the performance panel can use", async () => {
+  const page = readFileSync("app/insider/[slug]/page.tsx", "utf8");
+  const seed = page.slice(page.indexOf("const initialAlphaSummary ="), page.indexOf("const initialTrades ="));
+  const calls = [];
+  for (const lookbackDays of [30, 90, 180, 365, 1095]) {
+    const result = await vm.runInNewContext("(async () => { " + seed + " return initialAlphaSummary; })()", {
+      INSIDER_PERFORMANCE_DAYS, lookbackDays, normalizedIssuer: "TEST", reportingCik: "1", publicStalePageCache: false,
+      getInsiderAlphaSummary: async (_, opts) => { calls.push(opts.lookback_days); return opts.lookback_days; },
+    });
+    assert.equal(result, lookbackDays === 365 ? 365 : undefined);
+  }
+  assert.deepEqual(calls, [365]);
+});
 
 test("actual insider effects preserve panel scope while serializing all five API calls", async () => {
   const h = mount();

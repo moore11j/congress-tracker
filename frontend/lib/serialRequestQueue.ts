@@ -1,4 +1,17 @@
-// Component-owned queue: no shared responses, credentials, retries or server state.
+// Only dispatch order is shared. No shared responses, credentials or retries.
+const insiderQueues = new WeakMap<Document, ReturnType<typeof createSerialRequestQueue>>();
+
+export function insiderPanelQueue() {
+  if (typeof document === "undefined") return createSerialRequestQueue();
+  // A new profile may mount while the previous profile's fetch is still running.
+  let queue = insiderQueues.get(document);
+  if (!queue) {
+    queue = createSerialRequestQueue();
+    insiderQueues.set(document, queue);
+  }
+  return queue;
+}
+
 export function createSerialRequestQueue() {
   let active = false;
   const waiting: Array<() => void> = [];
