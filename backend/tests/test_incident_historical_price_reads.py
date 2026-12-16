@@ -138,13 +138,16 @@ def test_after_hours_chart_cannot_label_daily_overnight_close_regular(db):
 @pytest.mark.parametrize("security, benchmark, supported", [
     ("NBIS", "IBM", False), ("IBM", "NBIS", False), ("IBM", "IBM", True),
 ])
-def test_horizon_requires_regular_close_for_each_leg(db, security, benchmark, supported):
+@pytest.mark.parametrize("at_open", [False, True], ids=["pre_open", "opening_cutoff"])
+def test_horizon_requires_regular_close_for_each_leg(db, security, benchmark, supported, at_open):
     for model in (OutcomeEntry, OutcomeHorizonObservation):
         model.__table__.create(db.get_bind())
     entry_at = datetime(2026, 11, 30, 9, 30, tzinfo=NY)
+    # Only an event known before the open can use this same-session entry.
+    event_at = entry_at if at_open else entry_at.replace(minute=29)
     entry = OutcomeEntry(
         snapshot_id=20, security_id=1, ticker_at_time=security, entry_key="pretransition",
-        qualifying_event_at=entry_at, evidence_cutoff_at=entry_at, entry_session_date=entry_at.date(),
+        qualifying_event_at=event_at, evidence_cutoff_at=event_at, entry_session_date=entry_at.date(),
         entry_price=100, entry_price_at=entry_at, entry_price_type="official_open",
         entry_price_source="legacy", adjustment_type="split_adjusted_price_return",
         benchmark_symbol=benchmark, benchmark_entry_price=100, benchmark_entry_price_at=entry_at,
@@ -154,6 +157,11 @@ def test_horizon_requires_regular_close_for_each_leg(db, security, benchmark, su
     db.flush()
     horizons = materialize_outcome_horizons(db, entry, as_of=MONDAY)
     path = canonical_price_path(db, entry.snapshot_id, horizon_days=7)
+    if at_open:
+        assert horizons == []
+        assert path is None
+        return
+    assert path is not None
     point = next((p for p in path["points"] if p["session_date"] == MONDAY.isoformat()), None)
     if supported:
         assert len(horizons) == 1 and horizons[0].price_type == "official_close"

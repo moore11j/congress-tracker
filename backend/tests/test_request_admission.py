@@ -74,6 +74,64 @@ def test_saturated_profiles_preserve_interactive_capacity_and_release_on_cancel(
     asyncio.run(scenario())
 
 
+def test_waiting_chart_cannot_be_overtaken_by_new_alpha_request():
+    async def scenario():
+        gate = threading.BoundedSemaphore(1)
+        gate.acquire()
+        chart = asyncio.create_task(acquire_without_blocking(gate, .20))
+        await asyncio.sleep(0)
+        gate.release()
+        # A new request arrives during the chart's polling interval.
+        assert not await acquire_without_blocking(gate, 0)
+        assert await chart
+        assert not gate.acquire(blocking=False)
+        gate.release()
+    asyncio.run(scenario())
+
+
+def test_expired_chart_does_not_take_a_permit_after_event_loop_stall():
+    async def scenario():
+        gate = threading.BoundedSemaphore(1)
+        gate.acquire()
+        chart = asyncio.create_task(acquire_without_blocking(gate, .01))
+        await asyncio.sleep(0)
+        time.sleep(.025)
+        gate.release()
+        assert not await chart
+        assert await acquire_without_blocking(gate, 0)
+        gate.release()
+    asyncio.run(scenario())
+
+
+def test_chart_queue_preserves_order_after_middle_cancel_and_timeout():
+    async def scenario():
+        gate = threading.BoundedSemaphore(1)
+        gate.acquire()
+        order = []
+        async def run(label, timeout):
+            if await acquire_without_blocking(gate, timeout):
+                try:
+                    order.append(label)
+                    await asyncio.sleep(.001)
+                finally:
+                    gate.release()
+        pending = [asyncio.create_task(run(n, .01 if n == 2 else .5)) for n in range(6)]
+        await asyncio.sleep(0)
+        pending[1].cancel()
+        await asyncio.sleep(.025)
+        other = threading.BoundedSemaphore(2)
+        assert await acquire_without_blocking(other, 0)
+        assert await acquire_without_blocking(other, 0)
+        assert not await acquire_without_blocking(other, 0)
+        gate.release()
+        results = await asyncio.gather(*pending, return_exceptions=True)
+        assert isinstance(results[1], asyncio.CancelledError)
+        assert all(r is None for n, r in enumerate(results) if n != 1)
+        assert order == [0, 3, 4, 5]
+        assert gate.acquire(blocking=False)
+    asyncio.run(scenario())
+
+
 def test_heavy_saturation_does_not_block_readiness_event_loop():
     async def scenario():
         handler, _, gate = middleware()

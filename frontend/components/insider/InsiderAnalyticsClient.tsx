@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { createSerialRequestQueue } from "@/lib/serialRequestQueue";
+import { insiderPanelQueue } from "@/lib/serialRequestQueue";
+import { INSIDER_PERFORMANCE_DAYS } from "@/lib/insider";
 import {
   getInsiderAlphaSummary,
   getInsiderSummary,
@@ -43,7 +44,7 @@ const PERFORMANCE_LOOKBACK_OPTIONS = [
   { label: "180D", value: "180" },
   { label: "1Y", value: "365" },
 ] as const satisfies readonly { label: string; value: PerformanceLookback }[];
-const DEFAULT_PERFORMANCE_LOOKBACK: PerformanceLookback = "365";
+const DEFAULT_PERFORMANCE_LOOKBACK: PerformanceLookback = INSIDER_PERFORMANCE_DAYS;
 
 type InsiderTradesData = Awaited<ReturnType<typeof getInsiderTrades>>;
 type InsiderStockChartData = Awaited<ReturnType<typeof getInsiderStockChart>>;
@@ -333,7 +334,7 @@ export function InsiderAnalyticsClient({
   initialTrades?: InsiderTradesData;
 }) {
   // Avoid competing panel reads against the API heavy-route admission slot.
-  const [runPanelRequest] = useState(createSerialRequestQueue);
+  const [runPanelRequest] = useState(insiderPanelQueue);
   const [performanceLookback, setPerformanceLookback] = useState<PerformanceLookback>(DEFAULT_PERFORMANCE_LOOKBACK);
   const performanceLookbackDays = Number(performanceLookback);
   const [alphaSummary, setAlphaSummary] = useState<InsiderAlphaSummary>(() =>
