@@ -25,3 +25,10 @@ test("pricing page bypasses cached account state after portal changes", () => {
   assert.match(pricingPlanner, /await refreshBillingSubscription\(\)/);
   assert.match(pricingPlanner, /getMe\(\{ force: true, source: "PricingRefresh" \}\)/);
 });
+
+test("Walnut 1.0 billing keeps account and Stripe controls without the research credit panel", () => {
+  const page = fs.readFileSync(path.join(process.cwd(), "app", "account", "billing", "page.tsx"), "utf8");
+  assert.match(page, /<AccountAccessPanel\s*\/>/);
+  assert.match(page, /<BillingAccountPanel\s*\/>/);
+  assert.doesNotMatch(page, /ResearchCreditsPanel|creditBackend|WALNUT_CREDITS/);
+});
