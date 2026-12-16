@@ -30,6 +30,8 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+import { FoundingBanner } from "@/components/billing/FoundingMember";
+
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const requestHeaders = await headers();
   const isPublicLanding = requestHeaders.get("x-walnut-public-landing") === "1";
@@ -78,6 +80,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             </div>
           </header>
           <Suspense fallback={null}><PageAnalyticsTracker /></Suspense>
+          <FoundingBanner />
           <main className="relative z-0 w-full min-w-0 px-4 py-1.5 sm:px-6 lg:px-8 2xl:px-10">{children}</main>
           <footer className="mt-8 border-t border-white/10 px-4 py-6 text-sm text-slate-400 sm:px-6 lg:px-8">
             <nav aria-label="Public research directories" className="flex flex-wrap gap-x-5 gap-y-3">

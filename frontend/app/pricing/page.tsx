@@ -53,7 +53,7 @@ const pricingFaq = [
     answer: "Yes. Billing is managed from your account, and access remains available through the paid period.",
   },
   {
-    question: "What does annual billing save?",
+    question: "How does annual billing compare with regular monthly prices?",
     answer: "Premium annual billing is $249.50/year instead of $299.40 across twelve monthly payments, a $49.90 savings. Pro annual billing is $399.95/year instead of $479.40 across twelve monthly payments, a $79.45 savings.",
   },
   {
@@ -121,7 +121,7 @@ export default async function PricingPage() {
       <PricingPlannerDeferred />
       <section className="rounded-lg border border-emerald-300/20 bg-emerald-300/[0.045] p-5">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-200">Research-first pricing</p>
-        <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-300">Premium is $24.95/month, about $0.82 a day for deeper stock research with sources you can inspect. Start with Free without a credit card, then choose the research depth and monitoring limits that fit your process.</p>
+        <p className="mt-2 max-w-4xl text-sm leading-6 text-slate-300">Regular Premium pricing is $24.95/month, about $0.82 a day for deeper stock research with sources you can inspect. Start with Free without a credit card, then choose the research depth and monitoring limits that fit your process.</p>
       </section>
       <section className="rounded-lg border border-white/10 bg-slate-950/60 p-5">
         <h2 className="text-xl font-semibold text-white">Pricing FAQ</h2>

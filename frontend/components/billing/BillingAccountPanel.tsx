@@ -121,6 +121,7 @@ export function BillingAccountPanel() {
         if (cancelled) return;
         setUser(response.user);
         setEntitlements(response.entitlements);
+        window.dispatchEvent(new Event("walnut:billing-synced"));
       } catch (error) {
         if (cancelled) return;
         setUser(null);
@@ -171,7 +172,8 @@ export function BillingAccountPanel() {
           await loadBillingHistory();
           if ((fromCheckout && paidTier(response.user, response.entitlements.effective_tier ?? response.entitlements.tier)) || (!fromCheckout && refreshedFromStripe)) {
             setReturnSyncStatus("synced");
-            if (fromCheckout && returnTo && isResearchReturn(returnTo) && !subscriptionCompletedTrackedRef.current) {
+            window.dispatchEvent(new Event("walnut:billing-synced"));
+            if (fromCheckout && response.user?.subscription_status !== "trialing" && returnTo && isResearchReturn(returnTo) && !subscriptionCompletedTrackedRef.current) {
               subscriptionCompletedTrackedRef.current = true;
               recordProductEvent({
                 event_name: "research_subscription_completed",
@@ -276,6 +278,13 @@ export function BillingAccountPanel() {
           <p className="mt-2 max-w-2xl text-sm text-slate-300">
             {displayedPlan.description}
           </p>
+          {user?.subscription_status === "trialing" && user.access_expires_at && (
+            <p className="mt-2 max-w-xl text-sm text-emerald-200">
+              Free trial ends {new Date(user.access_expires_at).toLocaleString()}.
+              {user.subscription_cancel_at_period_end ? " Canceled. No renewal is scheduled." :
+                <> Your subscription renews automatically{user.current_plan_amount_cents && user.current_plan_amount_cents > 0 ? " at USD $" + (user.current_plan_amount_cents / 100).toFixed(2) + " plus applicable tax" : ""}. Use Manage billing to cancel before then to avoid a charge.</>}
+            </p>
+          )}
           {returnSyncStatus === "synced" ? (
             <p className="mt-2 text-sm font-medium text-emerald-200">Plan updated.</p>
           ) : null}

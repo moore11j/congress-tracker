@@ -23,6 +23,7 @@ from sqlalchemy import String, case, cast, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.services import founding
 from app.auth import (
     SESSION_COOKIE_NAME,
     attach_legacy_watchlists_to_user,
@@ -297,6 +298,7 @@ class StripeTaxSettingsPayload(BaseModel):
 
 
 class CheckoutSessionPayload(BaseModel):
+    founding_member: bool = False
     billing_interval: Literal["monthly", "annual"] | None = None
     interval: Literal["monthly", "annual"] | None = None
     tier: Literal["premium", "pro"] | None = None
@@ -1047,6 +1049,7 @@ def serialize_user_self_profile(user: UserAccount) -> dict[str, Any]:
         "is_admin": is_admin_user(user),
         "entitlement_tier": user.entitlement_tier,
         "current_plan": _effective_user_plan(user),
+        "current_plan_amount_cents": user.current_plan_amount_cents,
         "subscription_status": user.subscription_status,
         "subscription_plan": user.subscription_plan,
         "subscription_cancel_at_period_end": bool(user.subscription_cancel_at_period_end),
@@ -3663,7 +3666,7 @@ def _clear_stale_free_stripe_state(user: UserAccount) -> None:
     _clear_paid_entitlement(user, status="free")
 
 
-def _sync_stripe_customer_for_billing(db: Session, user: UserAccount) -> str:
+def _sync_stripe_customer_for_billing(db: Session, user: UserAccount, *, defer_commit: bool = False) -> str:
     tax_settings = _stripe_tax_settings(db)
     readiness = stripe_tax_billing_readiness(db, _billing_location_payload(user))
     if tax_settings["automatic_tax_enabled"] and not readiness["can_start_checkout"]:
@@ -3691,16 +3694,18 @@ def _sync_stripe_customer_for_billing(db: Session, user: UserAccount) -> str:
             if not customer_id:
                 raise HTTPException(status_code=502, detail="Stripe did not return a customer id.")
             user.stripe_customer_id = customer_id
-            db.commit()
-            db.refresh(user)
+            if not defer_commit:
+                db.commit()
+                db.refresh(user)
     else:
         customer = _stripe_post("customers", payload)
         customer_id = str(customer.get("id") or "").strip()
         if not customer_id:
             raise HTTPException(status_code=502, detail="Stripe did not return a customer id.")
         user.stripe_customer_id = customer_id
-        db.commit()
-        db.refresh(user)
+        if not defer_commit:
+            db.commit()
+            db.refresh(user)
     return user.stripe_customer_id or str(customer.get("id") or "")
 
 
@@ -4748,6 +4753,20 @@ def logout(response: Response = None):
     return {"status": "ok", "clear_cookie": SESSION_COOKIE_NAME}
 
 
+@router.get("/billing/founding-member")
+def founding_offer(request: Request, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie"
+    end = founding.window()
+    if not end:
+        return {"visible": False}
+    user = current_user(db, request)
+    if user and (not founding.available(db, user) or entitlements_for_user(db, user).tier != "free"):
+        return {"visible": False}
+    return {"visible": True, "account": user.id if user else None, "end": end,
+            "monthly": founding.MONTH, "regular": founding.LIST}
+
+
 @router.post("/billing/checkout-session")
 def create_checkout_session(
     request: Request,
@@ -4783,7 +4802,29 @@ def create_checkout_session(
     _require_checkout_readiness(readiness)
     price_id = readiness["checkout"]["selected_price_id"]
 
-    customer_id = _sync_stripe_customer_for_billing(db, user)
+    requested = bool(payload and payload.founding_member)
+    if requested:
+        tax = stripe_tax_billing_readiness(db, _billing_location_payload(user))
+        if not tax["can_start_checkout"]:
+            raise HTTPException(422, {"code": "billing_location_required",
+                                      "message": "Complete billing location before starting taxable checkout.",
+                                      "missing_fields": tax["missing_fields"]})
+        if (payload.interval and payload.billing_interval and payload.interval != payload.billing_interval
+                or payload.tier and payload.plan and payload.tier != payload.plan
+                or entitlements_for_user(db, user).tier != "free"
+                or not readiness["webhooks"]["ready"]
+                or readiness["secret_key_mode"] == "live" and not readiness["live_mode_ready"]):
+            founding.conflict()
+    live = (_stripe_secret_key() or "").startswith(("sk_live_", "rk_live_"))
+    if requested and not live and (_is_production_env() or os.getenv("FLY_APP_NAME")):
+        founding.conflict()
+    reservation = founding.guard(db, user, requested, billing_interval, tier, price_id, _stripe_get, live)
+    if isinstance(reservation, dict):
+        return {"id": reservation["id"], "url": reservation["url"]}
+    # Preserve the checkout lock until the reservation and customer agree, or the
+    # regular Checkout Session is visible to subsequent attempts.
+    customer_id = (_sync_stripe_customer_for_billing(db, user, defer_commit=True) if founding.installed()
+                   else _sync_stripe_customer_for_billing(db, user))
     tax_settings = _stripe_tax_settings(db)
     user_id = str(user.id)
     data: dict[str, Any] = {
@@ -4818,7 +4859,12 @@ def create_checkout_session(
         data["customer_update[address]"] = "auto"
         data["customer_update[name]"] = "auto"
 
-    session = _stripe_post("checkout/sessions", data)
+    if reservation:
+        session = founding.create(db, reservation, data, _stripe_post)
+    else:
+        session = _stripe_post("checkout/sessions", data)
+        if founding.installed():
+            db.commit()
     return {"id": session.get("id"), "url": session.get("url")}
 
 
@@ -4842,10 +4888,12 @@ def create_customer_portal_session(request: Request, db: Session = Depends(get_d
         code="stripe_customer_portal_not_ready",
         message="Stripe customer portal is not configured.",
     )
-    session = _stripe_post(
-        "billing_portal/sessions",
-        {"customer": user.stripe_customer_id, "return_url": _customer_portal_return_url()},
-    )
+    data = {"customer": user.stripe_customer_id, "return_url": _customer_portal_return_url()}
+    if founding.installed():
+        claim = db.get(founding.Claim, user.id)
+        if claim and claim.customer == user.stripe_customer_id and not claim.ended:
+            data["configuration"] = os.environ["FOUNDING_PORTAL"]
+    session = _stripe_post("billing_portal/sessions", data)
     return {"url": session.get("url")}
 
 
@@ -5507,7 +5555,13 @@ def _sync_user_subscription(
     ):
         db.flush()
         return user
+    claim = founding.bind(db, obj, user) if obj.get("object") == "subscription" else None
+    if claim and claim.ended and status not in REVOKED_SUBSCRIPTION_STATUSES:
+        return user
     period_end = access_expires_at or _datetime_from_epoch(obj.get("current_period_end"))
+    if claim:
+        period_end = _datetime_from_epoch(obj.get("trial_end") if status == "trialing" else
+                                          obj["items"]["data"][0].get("current_period_end")) or period_end
     resolved_from_price_tier, resolved_from_price_interval, resolved_price_id, _mapping_result = _resolve_tier_interval_from_stripe_object(obj)
     _release_stripe_identifiers_from_deleted_users(db, user, customer_id=customer, subscription_id=str(subscription) if subscription else None)
     if customer:
@@ -5540,11 +5594,12 @@ def _sync_user_subscription(
     if obj.get("object") == "subscription":
         current_amount, current_currency = _subscription_item_amount_currency(obj)
         if current_amount is not None and current_amount > 0:
-            user.current_plan_amount_cents = int(current_amount)
+            user.current_plan_amount_cents = founding.MONTH[claim.tier] if claim else int(current_amount)
         if current_currency:
             user.current_plan_currency = current_currency
-    if "cancel_at_period_end" in obj:
-        user.subscription_cancel_at_period_end = bool(obj.get("cancel_at_period_end"))
+    if "cancel_at_period_end" in obj or claim:
+        # Stripe Portal may set cancel_at to the trial end while the legacy boolean remains false.
+        user.subscription_cancel_at_period_end = bool(obj.get("cancel_at_period_end") or (claim and obj.get("cancel_at")))
     now = datetime.now(timezone.utc)
     if status in REVOKED_SUBSCRIPTION_STATUSES:
         _clear_paid_entitlement(user, status=status)
@@ -5834,6 +5889,11 @@ def process_stripe_event(db: Session, event: dict[str, Any]) -> dict[str, Any]:
                     and _extract_metadata(obj).get("walnut_catalog") == "walnut_research_v3"):
                 # Credit top-ups must never relink an existing subscription customer.
                 handled = False
+            elif _extract_metadata(obj).get("campaign") == founding.CAMPAIGN:
+                sub = _stripe_subscription_from_event_object(obj)
+                if not sub or (sub.get("metadata") or {}).get("campaign") != founding.CAMPAIGN:
+                    founding.conflict()
+                synced_user = _sync_user_subscription(db, obj=sub, status=sub["status"])
             else:
                 _resolved_tier, _billing_interval, price_id, _mapping = _resolve_tier_interval_from_stripe_object(obj)
                 logged_price_id = price_id
@@ -5841,6 +5901,8 @@ def process_stripe_event(db: Session, event: dict[str, Any]) -> dict[str, Any]:
         elif event_type in {"invoice.paid", "invoice.payment_succeeded", "invoice.payment.paid"}:
             snapshot = _persist_billing_snapshot(db, obj)
             subscription = _stripe_subscription_from_event_object(obj)
+            if not subscription and _extract_metadata(obj).get("campaign") == founding.CAMPAIGN:
+                founding.conflict()
             sync_obj = subscription or obj
             resolved_tier, billing_interval, price_id, _mapping = _resolve_tier_interval_from_stripe_object(sync_obj)
             logged_price_id = price_id
@@ -5874,6 +5936,8 @@ def process_stripe_event(db: Session, event: dict[str, Any]) -> dict[str, Any]:
         elif event_type in {"charge.refunded", "refund.created", "refund.updated"}:
             synced_user = _sync_refund_event(db, obj)
         elif event_type in {"customer.subscription.created", "customer.subscription.updated"}:
+            if _extract_metadata(obj).get("campaign") == founding.CAMPAIGN:
+                obj = _stripe_get("subscriptions/" + obj["id"])
             status = str(obj.get("status") or "unknown")
             resolved_tier, billing_interval, price_id, _mapping = _resolve_tier_interval_from_stripe_object(obj)
             logged_price_id = price_id
@@ -5888,7 +5952,10 @@ def process_stripe_event(db: Session, event: dict[str, Any]) -> dict[str, Any]:
             handled = False
 
         if (synced_user and event_type in {"invoice.paid", "invoice.payment_succeeded", "invoice.payment.paid"}
-                and obj.get("billing_reason") == "subscription_create" and int(obj.get("amount_paid") or 0) > 0):
+                and int(obj.get("amount_paid") or 0) > 0
+                and (obj.get("billing_reason") == "subscription_create"
+                     or (subscription and _extract_metadata(subscription).get("campaign") == founding.CAMPAIGN
+                         and founding.first_payment(db, subscription["id"], obj["id"])))):
             try:
                 with db.begin_nested():
                     _record_paid_funnel_event(db, synced_user, obj, event)

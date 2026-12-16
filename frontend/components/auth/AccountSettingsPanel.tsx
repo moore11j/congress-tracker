@@ -258,7 +258,7 @@ export function AccountSettingsPanel() {
         ) : null}
       </section>
 
-      <form onSubmit={saveProfile} noValidate className="rounded-lg border border-white/10 bg-slate-900/70 p-5">
+      <form id="billing-location" onSubmit={saveProfile} noValidate className="rounded-lg border border-white/10 bg-slate-900/70 p-5">
         <h2 className="text-xl font-semibold text-white">Profile and billing location</h2>
         <p className="mt-2 text-sm text-slate-400">
           These details prepare your account for future Stripe Billing and Stripe Tax checkout.
@@ -373,6 +373,9 @@ export function AccountSettingsPanel() {
             Save profile
           </button>
           {profileStatus ? <span className="text-sm text-slate-400">{profileStatus}</span> : null}
+          {searchParams.get("from") === "founding_1" && profileStatus === "Profile saved." && billingProfileComplete && (
+            <a href="/pricing?interval=monthly" className="font-semibold text-emerald-200 underline">Return to monthly plans</a>
+          )}
         </div>
       </form>
 

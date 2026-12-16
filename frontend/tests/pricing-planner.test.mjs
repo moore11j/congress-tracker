@@ -174,7 +174,7 @@ test("pricing actions render current plan states from fresh account entitlements
   assert.match(actions, /createCustomerPortalSession/);
   assert.match(actions, /checkoutConflictRedirectPath/);
   assert.match(actions, /searchParams\.get\("returnTo"\) \?\? searchParams\.get\("return_to"\)/);
-  assert.match(actions, /createCheckoutSession\(billingInterval, tier, returnTo \|\| undefined\)/);
+  assert.match(actions, /createCheckoutSession\(billingInterval, tier, returnTo \|\| undefined, trial\)/);
   assert.match(actions, /href=\{loginHref\}/);
   assert.match(actions, /payload\.code !== "active_subscription_exists"/);
   assert.match(actions, /window\.location\.href = redirectPath/);
@@ -184,7 +184,7 @@ test("pricing actions render current plan states from fresh account entitlements
 test("billing checkout return flow redirects to preserved Compare path after sync", () => {
   const billingPanel = fs.readFileSync(path.join(process.cwd(), "components", "billing", "BillingAccountPanel.tsx"), "utf8");
   assert.match(apiSource, /export async function createCheckoutSession\([\s\S]*?returnTo\?: string \| null/);
-  assert.match(apiSource, /body: JSON\.stringify\(\{ interval: billingInterval, plan, returnTo: returnTo \|\| undefined \}\)/);
+  assert.match(apiSource, /body: JSON\.stringify\(\{ interval: billingInterval, plan, returnTo: returnTo \|\| undefined, founding_member: foundingMember \}\)/);
   assert.match(billingPanel, /safeAppReturnPath\(new URLSearchParams\(search\)\.get\("returnTo"\), ""\)/);
   assert.match(billingPanel, /appendCompareUpgradeFlag\(returnTo\)/);
   assert.match(billingPanel, /params\.set\("compare_upgraded", "1"\)/);
@@ -261,4 +261,18 @@ test("pricing CTA labels distinguish current, upgrade, and downgrade plans", () 
     "Downgrade to Premium",
     "Current plan",
   ]);
+});
+
+test("Founding Member monthly display, billing location return and enrollment terms", () => {
+  const file = name => fs.readFileSync(path.join(process.cwd(), "components", name), "utf8");
+  const banner = file("billing/FoundingMember.tsx");
+  const actions = file("billing/PricingActions.tsx");
+  const settings = file("auth/AccountSettingsPanel.tsx");
+  assert.ok(source.includes('billingInterval === "monthly" ? promotion : null'));
+  assert.ok(source.includes("50% OFF — FOUNDING MEMBER") && source.includes("14 DAYS FREE"));
+  assert.ok(source.includes("trial={!!discounted}"));
+  assert.ok(banner.includes("Start 14-Day Free Trial") && banner.includes("Payment method required"));
+  assert.ok(banner.includes('localStorage.setItem(key, "dismissed")'));
+  assert.ok(actions.includes('/account/settings?from=founding_1#billing-location'));
+  assert.ok(settings.includes('href="/pricing?interval=monthly"') && settings.includes('id="billing-location"'));
 });

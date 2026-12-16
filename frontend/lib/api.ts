@@ -2916,13 +2916,14 @@ export async function createCheckoutSession(
   billingInterval: "monthly" | "annual" = "monthly",
   plan: "premium" | "pro" = "premium",
   returnTo?: string | null,
+  foundingMember = false,
 ): Promise<{ id?: string | null; url?: string | null }> {
   const response = await fetchJson<{ id?: string | null; url?: string | null }>(buildApiUrl("/api/billing/checkout-session"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ interval: billingInterval, plan, returnTo: returnTo || undefined }),
+    body: JSON.stringify({ interval: billingInterval, plan, returnTo: returnTo || undefined, founding_member: foundingMember }),
   });
-  if (response.url) trackEvent("checkout_started", { target_plan: plan, billing_interval: billingInterval }, await getGoogleAnalyticsContext());
+  if (response.url) trackEvent("checkout_started", { target_plan: plan, billing_interval: billingInterval, ...(foundingMember ? { placement: "founding_pricing" } : {}) }, await getGoogleAnalyticsContext());
   return response;
 }
 

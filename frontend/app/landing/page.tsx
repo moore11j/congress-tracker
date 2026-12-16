@@ -5,6 +5,7 @@ import { HomepageResearchExample, homepageDate } from "@/components/landing/Home
 import { PortfolioBlueprint, HomepageMethodology, HomepageFaq } from "@/components/landing/HomepageWorkflow";
 import { publicHomepageRanking, publicHomepageResearch, selectHomepageResearch, type HomepageRanking } from "@/lib/homepagePreview";
 
+import { FoundingBanner, OfferPrice } from "@/components/billing/FoundingMember";
 import { HomepageCtaLink } from "@/components/landing/HomepageCtaLink";
 import { LandingSearch } from "@/components/landing/LandingSearch";
 import { MarketingHeader } from "@/components/landing/MarketingHeader";
@@ -321,6 +322,7 @@ export default async function LandingPage() {
     <main className="min-h-screen overflow-hidden bg-[#030712] text-slate-100">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, "\\u003c") }} />
       <MarketingHeader pricingHref={pricingUrl} />
+      <FoundingBanner home href={pricingUrl + "?interval=monthly"} />
       <section data-walnut-homepage className="relative border-b border-white/10 px-4 py-16 sm:px-6 lg:px-8 lg:py-20">
         <div className="mx-auto max-w-7xl">
           <div className="max-w-4xl">
@@ -425,7 +427,7 @@ export default async function LandingPage() {
           <p className="mt-4 max-w-3xl text-sm leading-6 text-slate-400">
             <span className="font-semibold text-emerald-200">Free tier available.</span> Explore core ticker research, Congress disclosures, insider activity, government contracts, and price/volume context before upgrading.
           </p>
-          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-400">Premium is $24.95/month, about $0.82 a day for deeper research with sources you can inspect.</p>
+          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-400">Regular Premium pricing is $24.95/month, about $0.82 a day for deeper research with sources you can inspect.</p>
           <div className="mt-8 grid gap-4 lg:grid-cols-3">
             <article className="rounded-lg border border-white/10 bg-white/[0.035] p-6">
               <h3 className="text-xl font-semibold text-white">Free</h3>
@@ -440,7 +442,7 @@ export default async function LandingPage() {
                   Recommended
                 </span>
               </div>
-              <LandingPlanPrice display={premiumPrice} />
+              <OfferPrice tier="premium"><LandingPlanPrice display={premiumPrice} /></OfferPrice>
               <p className="mt-3 font-semibold text-white">{planBenefits.premium.purpose}</p>
               <p className="mt-3 text-sm leading-6 text-slate-400">
                 Get more ideas, more often, and see the evidence behind them. Unlock up to 10 ideas, daily or weekly delivery, Confirmation Score, Cross-Source Divergence, Similar Historical Setups and detailed Why This Ranked. Source access follows your plan.
@@ -453,7 +455,7 @@ export default async function LandingPage() {
                   Highest limits
                 </span>
               </div>
-              <LandingPlanPrice display={proPrice} />
+              <OfferPrice tier="pro"><LandingPlanPrice display={proPrice} /></OfferPrice>
               <p className="mt-3 font-semibold text-white">{planBenefits.pro.purpose}</p>
               <p className="mt-3 text-sm leading-6 text-slate-400">
                 Everything in Premium, plus reported institutional activity, macro positioning, Walnut Strategies and higher limits. Options flow, API access and webhooks are coming soon.
