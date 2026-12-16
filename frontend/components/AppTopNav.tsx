@@ -92,8 +92,10 @@ export function AppTopNav() {
   const toolsButtonRef = useRef<HTMLButtonElement | null>(null);
   const companyRef = useRef<HTMLDivElement | null>(null);
   const companyButtonRef = useRef<HTMLButtonElement | null>(null);
-  const { scrollRef, canScrollLeft, canScrollRight, updateScrollState } =
-    useHorizontalScrollAffordance<HTMLElement>();
+  const navContainerRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef, canScrollLeft, canScrollRight, updateScrollState, scrollByPage } =
+    useHorizontalScrollAffordance<HTMLElement>(navContainerRef);
+  const showScrollButtons = canScrollLeft || canScrollRight;
   const toolsActive = isActiveToolsLink(pathname);
   const profilesActive = isActiveProfilesLink(pathname);
   const companyActive = isActiveCompanyLink(pathname);
@@ -249,11 +251,12 @@ export function AppTopNav() {
   }
 
   return (
-    <div className="relative order-3 min-w-0 max-w-full basis-full overflow-hidden lg:order-none lg:flex-1 lg:basis-0">
+    <div ref={navContainerRef} className="relative order-3 min-w-0 max-w-full basis-full overflow-hidden lg:order-none lg:flex-1 lg:basis-0">
       <nav
+        id="app-top-nav"
         ref={scrollRef}
         onScroll={updateScrollState}
-        className="flex min-w-0 max-w-full items-center gap-3 overflow-x-auto whitespace-nowrap py-0.5 text-sm font-medium text-slate-200 [scrollbar-width:none] lg:gap-4 lg:py-1 xl:gap-5 [&::-webkit-scrollbar]:hidden"
+        className={`flex min-w-0 max-w-full items-center gap-3 overflow-x-auto whitespace-nowrap py-0.5 text-sm font-medium text-slate-200 [scrollbar-width:none] lg:gap-4 lg:py-1 xl:gap-5 [&::-webkit-scrollbar]:hidden ${showScrollButtons ? "mx-9" : ""}`}
       >
         {topNavLinks.map((link) => {
           const active = isActiveNavLink(pathname, link.href);
@@ -496,7 +499,17 @@ export function AppTopNav() {
           ) : null}
         </div>
       </nav>
-      <HorizontalScrollIndicators canScrollLeft={canScrollLeft} canScrollRight={canScrollRight} className="" />
+      {showScrollButtons && (
+        <HorizontalScrollIndicators
+          canScrollLeft={canScrollLeft}
+          canScrollRight={canScrollRight}
+          onScrollLeft={() => scrollByPage(-1)}
+          onScrollRight={() => scrollByPage(1)}
+          ariaControls="app-top-nav"
+          scrollLabel="navigation"
+          className="rounded-lg"
+        />
+      )}
     </div>
   );
 }

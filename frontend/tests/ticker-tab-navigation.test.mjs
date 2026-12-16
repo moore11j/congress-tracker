@@ -9,9 +9,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 const require = createRequire(import.meta.url);
 function harness({ activeTab = 'overview', reducedMotion = false } = {}) {
+  let scrollState;
   const hooks = {
     ...React,
-    useState: initial => [initial === 'overview' ? activeTab : initial, () => {}],
+    useState(initial) {
+      if (initial?.canScrollLeft !== undefined) {
+        return [scrollState ?? initial, next => { scrollState = next; }];
+      }
+      return [initial === 'overview' ? activeTab : initial, () => {}];
+    },
     useRef: initial => ({ current: initial }),
     useEffect() {},
     useCallback: callback => callback,
@@ -23,9 +29,12 @@ function harness({ activeTab = 'overview', reducedMotion = false } = {}) {
     }).outputText;
     vm.runInNewContext(code, {
       exports,
+      URL,
+      process: { env: {} },
       window: { matchMedia: () => ({ matches: reducedMotion }) },
       require(name) {
         if (name === 'react') return hooks;
+        if (name === 'next/navigation') return { usePathname: () => '/' };
         if (name === 'next/link') return { __esModule: true, default: ({ children, ...props }) => React.createElement('a', props, children) };
         if (name === '@/components/ui/HorizontalScrollAffordance') return scroll;
         if (name.startsWith('@/')) return new Proxy({}, { get: (_, key) => key === 'cardClassName' ? '' : ({ children }) => children ?? null });
@@ -35,8 +44,41 @@ function harness({ activeTab = 'overview', reducedMotion = false } = {}) {
     return exports;
   }
   const scroll = load('../components/ui/HorizontalScrollAffordance.tsx');
-  return { scroll, card: () => load('../components/ticker/TickerContextCard.tsx').TickerContextCard };
+  return {
+    scroll,
+    topNav: () => load('../components/AppTopNav.tsx').AppTopNav,
+    card: () => load('../components/ticker/TickerContextCard.tsx').TickerContextCard,
+  };
 }
+
+test('top navigation buttons scroll the links and disappear when the links fit without buttons', () => {
+  const AppTopNav = harness().topNav();
+  const moves = [];
+  function render(containerWidth, clientWidth, scrollLeft) {
+    const wrapper = AppTopNav();
+    const [nav] = wrapper.props.children;
+    wrapper.props.ref.current = { clientWidth: containerWidth };
+    nav.props.ref.current = { clientWidth, scrollWidth: 600, scrollLeft, scrollBy: ({ left }) => moves.push(left) };
+    nav.props.onScroll();
+    const [updatedNav, controls] = AppTopNav().props.children;
+    updatedNav.props.ref.current = nav.props.ref.current;
+    if (!controls) return [];
+    assert.equal(controls.props.ariaControls, nav.props.id);
+    return controls.type(controls.props).props.children;
+  }
+  const [left, right] = render(472, 400, 0);
+  assert.equal(left.props.disabled, true);
+  assert.equal(right.props.disabled, false);
+  assert.equal(right.type, 'button');
+  assert.equal(right.props['aria-label'], 'Scroll navigation right');
+  right.props.onClick();
+  const [back, end] = render(472, 400, 200);
+  assert.equal(end.props.disabled, true);
+  assert.equal(back.props.disabled, false);
+  back.props.onClick();
+  assert.deepEqual(moves, [300, -300]);
+  assert.equal(render(610, 538, 0).length, 0);
+});
 
 test('ticker arrows are separate accessible buttons and only invoke scrolling', () => {
   const { scroll } = harness();
