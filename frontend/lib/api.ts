@@ -2716,6 +2716,7 @@ export type MarketingPreference = {
   account_id: number;
   notice: MarketingNotice | null;
   opted_in: boolean;
+  can_opt_out: boolean;
   verified: boolean;
   revision: number;
 };

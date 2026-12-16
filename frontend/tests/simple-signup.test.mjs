@@ -102,6 +102,69 @@ const { default: WelcomePage } = load("app/welcome/page.tsx", {
   "@/lib/returnPaths": paths,
 });
 const { renderToStaticMarkup } = require("react-dom/server");
+test("registration links the terms and privacy notice separately from an optional marketing choice", async () => {
+  for (const notice of [null, { label: "Offers", details: "Example notice", version: "test" }]) {
+    const h = harness("/", notice);
+    await h.mount();
+    const nodes = h.render();
+    const disclosure = nodes.find(n => n.type === "p" && Array.isArray(n.props.children)
+      && n.props.children.includes("Marketing emails are optional."));
+    assert.ok(disclosure);
+    assert.deepEqual(Array.from(disclosure.props.children).filter(child => child?.props?.href)
+      .map(child => child.props.href), ["/terms", "/privacy"]);
+    assert.equal(nodes.filter(n => n.props?.type === "checkbox").length, notice ? 1 : 0);
+    assert.equal(h.calls.length, 0);
+  }
+  const modules = {
+    "@/components/landing/LegalPageShell": load("components/landing/LegalPageShell.tsx", {}),
+    "@/lib/marketingMetadata": {appPageMetadata: () => ({})},
+    "@/components/CookieSettingsButton": {CookieSettingsButton: () => null},
+  };
+  for (const page of ["terms", "privacy"]) {
+    const html = renderToStaticMarkup(await load("app/" + page + "/page.tsx", modules).default());
+    assert.match(html, /existing business relationship/);
+    assert.match(html, /stop marketing emails at any time in Account Settings/);
+    if (page === "terms") assert.match(html, /Accepting these Terms.*does not opt you in/);
+  }
+});
+
+test("a member can decline relationship-based marketing without previously opting in", async () => {
+  let cursor = 0;
+  const state = [], effects = [], saves = [];
+  const preference = {account_id: 2, verified: true, opted_in: false, notice: null, revision: 0, can_opt_out: true};
+  const { MarketingEmailPreference } = load("components/auth/MarketingEmailPreference.tsx", {
+    react: {
+      useState(initial) {
+        const i = cursor++;
+        if (!(i in state)) state[i] = initial;
+        return [state[i], value => { state[i] = value; }];
+      },
+      useEffect(fn) { effects.push(fn); },
+    },
+    "@/lib/api": {
+      getMarketingPreference: async () => preference,
+      saveMarketingPreference: async (current, enabled) => {
+        saves.push([current.account_id, enabled]);
+        return {...current, can_opt_out: false, revision: 1};
+      },
+    },
+  });
+  const render = () => { cursor = 0; return MarketingEmailPreference(); };
+  assert.equal(render(), null);
+  effects[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  const panel = render();
+  assert.doesNotMatch(renderToStaticMarkup(panel), /checkbox/);
+  const button = panel.props.children.find(child => child?.type === "div").props.children.find(child => child?.type === "button");
+  assert.equal(button.props.children, "Do not send me marketing emails");
+  button.props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(saves, [[2, false]]);
+  const html = renderToStaticMarkup(render());
+  assert.match(html, /unsubscribed from marketing emails/);
+  assert.doesNotMatch(html, /<button/);
+});
+
 test("welcome resumes the selected stock and preserves follow, attribution and tab intent", async () => {
   for (const ticker of ["NVDA", "BRK.B", "BRK-B"]) {
     const target = `/ticker/${ticker}?follow=1&utm_source=reddit#research`;

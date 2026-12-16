@@ -20,7 +20,7 @@ export function MarketingEmailPreference() {
   }, []);
 
   if (!current && !message) return null;
-  if (current && !current.notice && !current.opted_in) {
+  if (current && !current.notice && !current.can_opt_out && !current.revision) {
     return message ? <p role="status" className="text-sm text-slate-200">{message}</p> : null;
   }
 
@@ -68,7 +68,19 @@ export function MarketingEmailPreference() {
             Save marketing preference
           </button>
         </>
-      ) : current ? <p className="mt-3 text-sm text-slate-300">Verify your email to opt in.</p> : null}
+      ) : current?.notice ? <p className="mt-3 text-sm text-slate-300">Verify your email to opt in.</p> : null}
+      {current && !current.opted_in && current.can_opt_out && (
+        <div className="mt-4 text-sm text-slate-300">
+          <p>You can decline all marketing emails, including offers based on an existing business relationship.</p>
+          <button type="button" disabled={busy} onClick={() => void save(false)}
+            className="mt-2 font-semibold text-emerald-200 underline underline-offset-4 disabled:opacity-50">
+            Do not send me marketing emails
+          </button>
+        </div>
+      )}
+      {current && !current.opted_in && current.revision > 0 && !message && (
+        <p className="mt-3 text-sm text-slate-300">You’ve unsubscribed from marketing emails.</p>
+      )}
       <p role="status" className="mt-2 text-sm text-slate-200">{message}</p>
     </section>
   );

@@ -278,6 +278,15 @@ export function LoginRegisterPanel({
           </button>
         </div>
 
+        {mode === "register" && (
+          <p className="mt-4 text-xs leading-5 text-slate-300">
+            By creating an account, you agree to our{" "}
+            <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-emerald-200 underline">Terms of Use</Link>.
+            {" "}See our <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-emerald-200 underline">Privacy Policy</Link>.
+            {" "}Marketing emails are optional.
+          </p>
+        )}
+
         {mode === "register" && notice && (
           <div className="mt-5 rounded-lg border border-white/10 bg-slate-950/50 p-4">
             <label className="flex cursor-pointer items-start gap-3 text-sm font-medium leading-5 text-slate-100">

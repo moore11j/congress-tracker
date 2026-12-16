@@ -55,6 +55,7 @@ def latest(db, user):
 def preference(db, user):
     row = latest(db, user) if installed() else None
     return {"account_id": user.id, "notice": notice(), "opted_in": bool(row and row.opted_in),
+            "can_opt_out": installed() and (row is None or bool(row.opted_in)),
             "verified": bool(user.email_verified_at), "revision": row.id if row else 0}
 
 

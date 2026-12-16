@@ -33,7 +33,8 @@ export default async function PrivacyPage() {
       </LegalSection>
 
       <LegalSection title="4. Email Notifications and Preferences">
-        <p>When you choose to receive Walnut Markets offers and product updates, we record your choice, the address it applies to as a hash, the wording shown, when you chose and where you opted in. You can withdraw at any time in Account Settings or through the unsubscribe link in a marketing email. We keep a record of withdrawals to honor them. Marketing preferences are separate from monitoring alerts and account emails.</p>
+        <p>When you opt in to Walnut Markets offers and product updates, we record your choice, a hash of your email address, the wording shown, and when and where you opted in. We may also review records of purchases, agreements and inquiries to determine whether an existing business relationship permits us to email you under applicable law.</p>
+        <p>You can stop marketing emails at any time in Account Settings or through the unsubscribe link in a marketing email. We keep a record of your request to honor it. Marketing preferences are separate from monitoring alerts and account emails.</p>
         <p>If you enable email notifications, we use your email address and selected watchlists, saved screens, or preferences to send alerts or digests. You can change notification preferences in the service or by using unsubscribe controls where available.</p>
       </LegalSection>
 

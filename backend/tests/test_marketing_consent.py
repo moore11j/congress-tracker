@@ -148,6 +148,30 @@ def test_withdrawal_blocks_stale_proof_and_preserves_alerts(db, monkeypatch):
     assert m.latest(db, user) is None
 
 
+def test_business_relationship_requires_review_and_allows_opt_out_without_opt_in(db, monkeypatch):
+    user = signup(db)
+    user.email_verified_at = datetime.now(timezone.utc)
+    db.commit()
+    now = int(time.time())
+    assert user.email_notifications_enabled
+    assert not mail.audience(db, {}, set(), now)
+    proof = dict(basis="reviewed_implied", deliverable=True, withdrawn=False,
+                 email_sha256=m.digest(user.email), verified_at=now, valid_until=now+500)
+    evidence = {str(user.id): proof}
+    assert not mail.audience(db, evidence, set(), now)
+    proof["receipt"] = "synthetic-contract-review-001"
+    assert mail.audience(db, evidence, set(), now) == [user]
+    assert not mail.audience(db, evidence, set(), now+500)
+    assert not mail.audience(db, evidence, {mail.identity(user.email)}, now)
+    monkeypatch.delenv("MARKETING_OPT_IN_ENABLED")
+    initial = m.preference(db, user)
+    assert initial["can_opt_out"] and not initial["notice"] and not initial["opted_in"]
+    result = save(db, user, False)
+    assert not result["can_opt_out"] and not result["opted_in"] and result["revision"] > 0
+    assert not mail.audience(db, evidence, set(), now)
+    assert user.email_notifications_enabled
+
+
 def test_google_signed_state_only_for_new_registration(db, monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "g-client")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "test-only")
