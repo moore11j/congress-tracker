@@ -217,6 +217,7 @@ def test_mail_preview_and_provider_receipts(monkeypatch):
 
 
 def test_director_delivery_approval_consent_and_repeat(env,monkeypatch):
+    monkeypatch.setenv("MARKETING_CONSENT_INSTALLED","1")
     from app.services import founding_mail as mail
     db,u,_,_=env
     now=int(time.time())

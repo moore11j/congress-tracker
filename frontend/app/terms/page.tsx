@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { LegalPageShell, LegalSection } from "@/components/landing/LegalPageShell";
 import { appPageMetadata } from "@/lib/marketingMetadata";
 
-const lastUpdated = "June 4, 2026";
+const lastUpdated = "December 15, 2026";
 
 export const metadata: Metadata = appPageMetadata("/terms", {
   title: "Terms of Use | Walnut Market Terminal",
@@ -44,6 +44,12 @@ export default async function TermsPage() {
 
       <LegalSection title="7. User Accounts and Security">
         <p>You are responsible for maintaining the confidentiality of your account credentials and for activity under your account. Notify us promptly if you believe your account has been accessed without authorization.</p>
+      </LegalSection>
+
+      <LegalSection title="7.1 Marketing emails">
+        <p>You can opt in to Walnut Markets offers and product updates separately at registration or in Account Settings. Accepting these Terms, using a Free account or enabling research alerts does not opt you in.</p>
+        <p>Walnut Intelligence Inc. may also send offers where applicable law permits us to rely on a documented existing business relationship with you. You can stop marketing emails at any time in Account Settings or through the unsubscribe link in any marketing email. This leaves your account, billing messages and research alert preferences unchanged.</p>
+        <p>See our <a className="text-emerald-200 underline" href="/privacy">Privacy Policy</a> for how we record your choices.</p>
       </LegalSection>
 
       <LegalSection title="8. Subscriptions, Billing, and Refunds">

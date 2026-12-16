@@ -17,6 +17,7 @@ import {
 } from "@/lib/api";
 import { passwordMeetsMinimum } from "@/lib/passwordStrength";
 import { selectClassName } from "@/lib/styles";
+import { MarketingEmailPreference } from "@/components/auth/MarketingEmailPreference";
 import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 import { EmailVerificationBadge, EmailVerificationBanner } from "@/components/auth/EmailVerificationNotice";
 
@@ -409,6 +410,8 @@ export function AccountSettingsPanel() {
           {passwordStatus ? <span className="text-sm text-slate-400">{passwordStatus}</span> : null}
         </div>
       </form>
+
+      {user && <MarketingEmailPreference key={user.id} />}
 
       <form id="monitoring-email-preferences" onSubmit={saveNotifications} noValidate className="rounded-lg border border-white/10 bg-slate-900/70 p-5">
         <h2 className="text-xl font-semibold text-white">Monitoring email delivery</h2>

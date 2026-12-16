@@ -12,7 +12,7 @@ import requests
 from sqlalchemy import select
 
 from app.models import UserAccount, EmailDelivery
-from app.services import email_delivery as delivery
+from app.services import email_delivery as delivery, marketing_consent as marketing
 from app.services.founding import CAMPAIGN, MONTH, eligible, identity, prior, window
 
 SUBJECT = "Your exclusive Walnut offer — 14 days free + 50% off every month"
@@ -97,7 +97,8 @@ def audience(db, evidence, blocked, now):
     counts = Counter(identity(u.email) for u in users)
     sent = set(db.scalars(select(EmailDelivery.idempotency_key).where(EmailDelivery.template_key == TEMPLATE)))
     return [u for u in users if counts[identity(u.email)] == 1 and unclaimed(db,u)
-            and authorized(u,evidence,blocked,now) and CAMPAIGN+":"+identity(u.email) not in sent]
+            and authorized(u,evidence,blocked,now)
+            and marketing.permits_reviewed_proof(db,u,evidence[str(u.id)]) and CAMPAIGN+":"+identity(u.email) not in sent]
 
 
 def send(db, evidence, *, test=True):
@@ -125,7 +126,9 @@ def send(db, evidence, *, test=True):
             raise ValueError("Enrollment closed")
         if u:
             db.refresh(u)
-            if not unclaimed(db,u) or not authorized(u,evidence,suppressions(),int(datetime.now(timezone.utc).timestamp())):
+            if (not unclaimed(db,u)
+                    or not authorized(u,evidence,suppressions(),int(datetime.now(timezone.utc).timestamp()))
+                    or not marketing.permits_reviewed_proof(db,u,evidence[str(u.id)])):
                 continue
         email = u.email.strip().lower() if u else director
         if identity(email) in blocked or (u and email==director):
