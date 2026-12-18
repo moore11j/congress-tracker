@@ -419,3 +419,24 @@ def test_verified_scope_retry_history_is_removed_after_plan_refresh(setup):
         state=json.loads(db.get(InsightsSnapshot,job.KEY).payload_json)
         assert state['attempted_at']=={}
     assert len(calls)==1
+
+
+def test_mapping_dates_keeps_orphans_null_metadata_aliases_and_earliest_dates():
+    from sqlalchemy.dialects import postgresql
+    sql = str(job._mapping_dates().compile(dialect=postgresql.dialect()))
+    assert 'AS MATERIALIZED' in sql and 'NOT (EXISTS' in sql
+    engine = create_engine('sqlite://')
+    with engine.begin() as db:
+        db.exec_driver_sql('CREATE TABLE institutional_filings (id INTEGER PRIMARY KEY, raw_metadata_json TEXT)')
+        db.exec_driver_sql('CREATE TABLE institutional_positions (filing_id INTEGER, cusip TEXT, normalized_symbol TEXT, filing_date DATE)')
+        db.exec_driver_sql('INSERT INTO institutional_filings VALUES (?, ?)',
+                           [(1, None), (2, '{"reference_evidence":[]}'), (3, '{}'), (4, '{"reference_evidence_extra":1}')])
+        db.exec_driver_sql('INSERT INTO institutional_positions VALUES (?, ?, ?, ?)', [
+            (1, 'a', 'AA', '2026-02-04'), (2, 'a', 'AA', '2025-01-01'),
+            (3, 'a', 'AA', '2026-03-01'), (4, 'a', 'BB', '2026-04-01'),
+            (99, 'b', 'CC', '2026-05-01'), (None, 'c', 'DD', '2026-06-01'),
+            (3, None, 'EE', '2026-05-01'), (1, 'd', None, '2026-05-01'),
+            (2, 'x', 'XX', '2026-01-01'), (1, 'z', 'ZZ', None)])
+        assert sorted(db.execute(job._mapping_dates()).all()) == [
+            ('a', 'AA', date(2026, 2, 4)), ('a', 'BB', date(2026, 4, 1)),
+            ('b', 'CC', date(2026, 5, 1)), ('c', 'DD', date(2026, 6, 1)), ('z', 'ZZ', None)]

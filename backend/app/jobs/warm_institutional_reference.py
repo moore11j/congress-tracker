@@ -33,6 +33,19 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def _mapping_dates():
+    # Match the publisher's exact text predicate once per filing. Missing
+    # parents and NULL metadata still contribute their independent mappings.
+    excluded = (select(InstitutionalFiling.id)
+        .where(InstitutionalFiling.raw_metadata_json.like('%"reference_evidence"%'))
+        .cte('reference_derived_filings').prefix_with('MATERIALIZED', dialect='postgresql'))
+    return (select(InstitutionalPosition.cusip, InstitutionalPosition.normalized_symbol,
+                   func.min(InstitutionalPosition.filing_date))
+        .where(InstitutionalPosition.normalized_symbol.is_not(None), InstitutionalPosition.cusip.is_not(None),
+               ~select(excluded.c.id).where(excluded.c.id == InstitutionalPosition.filing_id).exists())
+        .group_by(InstitutionalPosition.cusip, InstitutionalPosition.normalized_symbol))
+
+
 def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=None):
     periods = _periods(now.date())
     if type(source_scan_before_id) is not int or source_scan_before_id <= 0:
@@ -54,13 +67,7 @@ def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=N
         # alias conflict, while a reference-derived position cannot prove a
         # different quarter's identity. Actual filing dates still gate each use.
         mappings = {}
-        for cusip,symbol,first in db.execute(select(InstitutionalPosition.cusip,
-                InstitutionalPosition.normalized_symbol,func.min(InstitutionalPosition.filing_date))
-                .outerjoin(InstitutionalFiling, InstitutionalPosition.filing_id == InstitutionalFiling.id)
-                .where(InstitutionalPosition.normalized_symbol.is_not(None), InstitutionalPosition.cusip.is_not(None),
-                    or_(InstitutionalFiling.id.is_(None), InstitutionalFiling.raw_metadata_json.is_(None),
-                        ~InstitutionalFiling.raw_metadata_json.like('%"reference_evidence"%')))
-                .group_by(InstitutionalPosition.cusip,InstitutionalPosition.normalized_symbol)):
+        for cusip,symbol,first in db.execute(_mapping_dates()):
             if first is not None: mappings.setdefault(cusip,[]).append((symbol,first.isoformat()))
         period_weights = {period: {} for period in periods}
         # Keyset rotation reaches older filings without increasing the scan or
