@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import case, func, or_, select, tuple_, union_all
+from sqlalchemy import and_, case, func, literal, or_, select, tuple_, union_all
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -333,6 +333,7 @@ def institutions_overview(db: Session, *, year: int | None = None, quarter: int 
     ).scalar_one() if previous_period is not None else None
     sector_mapping_coverage_pct = round((float(mapped_sector_value or 0) / float(total_value or 0)) * 100, 1) if total_value else None
     previous_sector_mapping_coverage_pct = round((float(previous_mapped_sector_value or 0) / float(previous_total_value or 0)) * 100, 1) if previous_total_value else None
+    changes, entries, exits = _institutional_change_panels(db, report_year, report_quarter)
     sector_mapping_is_comparable = bool(
         sector_mapping_coverage_pct is not None
         and previous_sector_mapping_coverage_pct is not None
@@ -367,12 +368,12 @@ def institutions_overview(db: Session, *, year: int | None = None, quarter: int 
             _metric("Net Reported Value Change", net_change, previous_net_change, "currency"),
         ],
         "top_institutions": _top_institutions(db, report_year, report_quarter, previous_period=table_previous_period),
-        "position_changes": _institutional_position_changes(db, report_year, report_quarter),
+        "position_changes": changes,
         "sector_exposure": _institution_sector_exposure(db),
         "institutional_activity_over_time": activity,
         "most_widely_held": _most_widely_held(db, report_year, report_quarter),
-        "largest_new_positions": _institutional_position_changes(db, report_year, report_quarter, change_types=("new", "new_position"), limit=8),
-        "largest_exits": _institutional_position_changes(db, report_year, report_quarter, change_types=("exit", "exited"), limit=8, descending=False),
+        "largest_new_positions": entries,
+        "largest_exits": exits,
         "recent_filings": _recent_filings(db),
     }
 
@@ -1874,6 +1875,54 @@ def _institution_cik_variants(cik: Any) -> list[str]:
     return sorted(variants)
 
 
+def _institutional_change_panels(db: Session, year: int, quarter: int) -> tuple[list[dict[str, Any]], ...]:
+    """Rank symbols first so distinct-holder sorts cover just the displayed rows."""
+    change = InstitutionalPositionChange
+    symbol = func.upper(change.normalized_symbol)
+    period = (change.report_year == year, change.report_quarter == quarter, change.normalized_symbol.is_not(None))
+    kinds = (None, ("new", "new_position"), ("exit", "exited"))
+    limits = (10, 8, 8)
+    matches = [literal(True) if k is None else func.lower(change.change_type).in_(k) for k in kinds]
+
+    # Keep membership separate from value. An all-NULL group still participates.
+    totals = [func.sum(change.value_delta_usd).filter(m).label(f"total_{i}") for i, m in enumerate(matches)]
+    counts = [func.count().filter(m).label(f"count_{i}") for i, m in enumerate(matches)]
+    ranked = (select(symbol.label("ticker"), *totals, *counts)
+              .where(*period).group_by(symbol).cte("ranked_changes"))
+    branches = []
+    for i, limit in enumerate(limits):
+        amount = ranked.c[f"total_{i}"]
+        order = amount.asc() if i == 2 else amount.desc()
+        # Keep one extra symbol to detect ties at the cutoff.
+        top = (select(ranked.c.ticker, literal(i).label("panel"), amount.label("amount"))
+               .where(ranked.c[f"count_{i}"] > 0).order_by(order.nullslast()).limit(limit + 1).subquery())
+        branches.append(select(top))
+    winners = union_all(*branches).cte("winners")
+    panel = winners.c.panel
+    amount = winners.c.amount
+    details = (
+        select(winners.c.ticker, func.max(change.symbol), func.max(change.cusip),
+               func.sum(change.curr_value_usd), func.sum(change.prev_value_usd),
+               func.sum(change.value_delta_usd), func.count(func.distinct(change.cik)),
+               func.max(change.change_type), panel, amount)
+        .select_from(change).join(winners, symbol == winners.c.ticker)
+        .where(*period, or_(*(and_(panel == i, m) for i, m in enumerate(matches))))
+        .group_by(panel, winners.c.ticker, amount)
+        .order_by(panel, case((panel == 2, -amount), else_=amount).desc().nullslast())
+    )
+    rows = db.execute(details).all()
+    result = []
+    for i, limit in enumerate(limits):
+        group = [row for row in rows if row[8] == i]
+        # Retain the original query's handling of ambiguous order or changed sum precision.
+        if any(r[5] != r[9] for r in group) or any(a[9] == b[9] for a, b in zip(group, group[1:])):
+            result.append(_institutional_position_changes(
+                db, year, quarter, change_types=kinds[i], limit=limit, descending=i != 2))
+        else:
+            result.append(_format_position_changes(db, group[:limit]))
+    return tuple(result)
+
+
 def _institutional_position_changes(db: Session, year: int, quarter: int, *, change_types: tuple[str, ...] | None = None, limit: int = 10, descending: bool = True) -> list[dict[str, Any]]:
     query = (
         select(
@@ -1894,6 +1943,10 @@ def _institutional_position_changes(db: Session, year: int, quarter: int, *, cha
     order_col = func.sum(InstitutionalPositionChange.value_delta_usd)
     query = query.order_by(order_col.desc().nullslast() if descending else order_col.asc().nullslast()).limit(limit)
     rows = db.execute(query).all()
+    return _format_position_changes(db, rows)
+
+
+def _format_position_changes(db: Session, rows: list[Any]) -> list[dict[str, Any]]:
     company_names = _company_names(db, [row[0] for row in rows])
     return [
         {
