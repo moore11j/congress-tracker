@@ -7554,7 +7554,7 @@ def _is_direct_context_bundle_cached_only_request(request: Request) -> bool:
 
 def _dated_public_research(db: Session, symbol: str) -> dict[str, Any] | None:
     """A saved public page is not a context bundle. Require matching dated evidence."""
-    row = get_seo_snapshot(db, "ticker", symbol)
+    row = get_seo_snapshot(db, "ticker", symbol, allow_disclosure=True)
     if (not row or row.get("indexable") is not True or row.get("entity_type") != "ticker"
             or row.get("entity_key") != symbol):
         return None

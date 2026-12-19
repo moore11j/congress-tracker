@@ -83,7 +83,7 @@ def ticker(monkeypatch, saved, *, opt=True, hit=None):
     monkeypatch.setattr(main, "_api_prefetch_response", lambda *a, **k: None)
     monkeypatch.setattr(main, "_ticker_context_bundle_cached_for_segment", lambda *a, **k: hit)
     monkeypatch.setattr(main, "_build_ticker_context_bundle", lambda **k: pytest.fail("must not rebuild"))
-    monkeypatch.setattr(main, "get_seo_snapshot", lambda *a: saved if opt and not hit else pytest.fail("unexpected read"))
+    monkeypatch.setattr(main, "get_seo_snapshot", lambda *a, **kw: saved if opt and not hit else pytest.fail("unexpected read"))
     monkeypatch.setattr(main, "_project_ticker_context_bundle_for_entitlements", lambda data, **kw: data)
     query = b"cached_only=true" + (b"&public_snapshot=1" if opt else b"")
     req = request("/api/tickers/HCA/context-bundle", query)
@@ -120,7 +120,7 @@ def test_cache_db_failure_cannot_be_disguised_as_a_miss(monkeypatch):
         raise RuntimeError("database unavailable")
     db = SimpleNamespace(get=fail, rollback=lambda: None, in_transaction=lambda: False)
     monkeypatch.setattr(main, "_ticker_context_bundle_memory_cache_get", lambda *a, **k: None)
-    monkeypatch.setattr(main, "get_seo_snapshot", lambda *a: pytest.fail("no fallback on database error"))
+    monkeypatch.setattr(main, "get_seo_snapshot", lambda *a, **kw: pytest.fail("no fallback on database error"))
     with pytest.raises(RuntimeError):
         main._ticker_context_bundle_cached_for_segment(db, symbol="HCA", user_segment="canonical", side="all",
             limit=3, lookback_days=365, started_at=0, public_snapshot=True, strict_read=True)
@@ -188,7 +188,7 @@ def test_http_public_alternative_does_not_poison_bundle_cache(monkeypatch):
     monkeypatch.setitem(main.app.dependency_overrides, main.get_db, lambda: object())
     monkeypatch.setattr(main, "_ticker_context_bundle_cached_for_segment", lambda *a, **k: rows.pop(0))
     monkeypatch.setattr(main, "_project_ticker_context_bundle_for_entitlements", lambda data, **kw: data)
-    monkeypatch.setattr(main, "get_seo_snapshot", lambda *a: snapshot())
+    monkeypatch.setattr(main, "get_seo_snapshot", lambda *a, **kw: snapshot())
     monkeypatch.setattr(main, "_PUBLIC_GET_RESPONSE_CACHE", main.ResponseMemoryCache(
         max_bytes=32 * 1024 * 1024, retain_until=lambda value: value[0]))
     async def run():
