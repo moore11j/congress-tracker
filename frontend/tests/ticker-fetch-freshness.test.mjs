@@ -59,3 +59,24 @@ test("profile fallback retires the old daily cache and retains live bypass", asy
   assert.equal(calls[0].url.params.context_version, 14);
   assert.equal(calls[1].init.cache, "no-store");
 });
+
+test("only explicitly opted-in public server requests accept dated research", async () => {
+  const { context, calls } = setup();
+  const opts = { stalePageCache: true, acceptPublicSnapshot: true };
+  for (const parameters of [opts, { ...opts, activeUser: true }, { ...opts, authToken: "private" },
+    { stalePageCache: true }, { acceptPublicSnapshot: true }]) await context.getTickerContextBundle("HCA", parameters);
+  context.window = {};
+  await context.getTickerContextBundle("HCA", opts);
+  assert.equal(calls.length, 6);
+  assert.equal(calls[0].url.params.public_snapshot, "1");
+  assert.ok(calls.slice(1).every(call => call.url.params.public_snapshot === undefined));
+});
+
+test("pending snapshot requests stay isolated from ordinary context reads", async () => {
+  const { context, calls } = setup();
+  context.buildApiUrl = (path, params) => path + "?" + new URLSearchParams(params);
+  await Promise.all([true, false, true].map(acceptPublicSnapshot =>
+    context.getTickerContextBundle("HCA", { stalePageCache: true, acceptPublicSnapshot })));
+  assert.equal(calls.length, 2);
+  assert.notEqual(calls[0].url, calls[1].url);
+});

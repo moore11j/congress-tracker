@@ -44,3 +44,15 @@ test('network failures produce a temporary non-cacheable 503 without noindex',as
  assert.equal(response.headers.get('cache-control'),'no-store');assert.equal(response.headers.get('x-robots-tag'),null);
  assert.doesNotMatch(await response.text(),/noindex/);
 });
+
+test('the opt-in context response requires matching dated public evidence', async () => {
+ for (const candidate of [snapshot, {...snapshot, data_as_of:null}, {...snapshot, payload:{...snapshot.payload,symbol:'OTHER'}}, null]) {
+  const result=await publicTickerReady('https://api.test','QNT',new URLSearchParams(),async url=>{
+   if(url.includes('seo-snapshots')) return json({snapshot:null});
+   assert.match(url,/public_snapshot=1/);
+   assert.match(url,/context_version=14/);
+   return json({kind:'public_ticker_snapshot',snapshot:candidate});
+  });
+  assert.equal(result,candidate===snapshot);
+ }
+});

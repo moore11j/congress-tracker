@@ -8,7 +8,7 @@ export async function publicTickerReady(apiBase: string, symbol: string, search:
   const lookback = search.get("lookback") ?? "365";
   const side = search.get("side") ?? "all";
   const query = new URLSearchParams({
-    cached_only: "true", context_version: "12", limit: "3",
+    cached_only: "true", public_snapshot: "1", context_version: "14", limit: "3",
     lookback_days: ["1", "5", "30", "90", "180", "365"].includes(lookback) ? lookback : "365",
     side: ["buy", "sell", "all"].includes(side) ? side : "all",
   });
@@ -28,6 +28,7 @@ export async function publicTickerReady(apiBase: string, symbol: string, search:
         if (!usablePublicTickerSnapshot(value.snapshot, symbol)) throw new Error("No public snapshot");
       }),
       read(`/api/tickers/${encodeURIComponent(symbol)}/context-bundle?${query}`).then(value => {
+        if (value?.kind === "public_ticker_snapshot" && usablePublicTickerSnapshot(value.snapshot, symbol)) return;
         if (!hasResolvedTickerProfile(value) || value.ticker.symbol !== symbol) throw new Error("No public context");
       }),
     ]);

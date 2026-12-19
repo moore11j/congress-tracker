@@ -281,10 +281,20 @@ const loadTickerPageContext = cache(async (
         authToken: authToken ?? undefined,
         activeUser: activeTickerSsrRequest,
         stalePageCache: publicStalePageCache,
+        acceptPublicSnapshot: publicStalePageCache,
         source: "TickerContextBundle",
         requestSource: "ssr",
       }), TICKER_CONTEXT_SSR_TIMEOUT_MS)
-        .then((bundle) => ({ bundle, profile: bundle as TickerProfileResponse, fallbackMessage: null as string | null }))
+        .then((bundle) => {
+          if (bundle && "kind" in bundle && bundle.kind === "public_ticker_snapshot") {
+            if (!publicStalePageCache || !usablePublicTickerSnapshot(bundle.snapshot, normalizedSymbol)) {
+              throw new Error("Invalid public research snapshot");
+            }
+            return { bundle: null as TickerContextBundle | null, profile: fallbackTickerProfile(normalizedSymbol),
+              snapshot: bundle.snapshot, fallbackMessage: "Showing the available public research snapshot." };
+          }
+          return { bundle: bundle as TickerContextBundle, profile: bundle as TickerProfileResponse, fallbackMessage: null as string | null };
+        })
         .catch((error) => {
           if (error instanceof ApiError && error.status === 404) return { bundle: null as TickerContextBundle | null, profile: null, fallbackMessage: null };
           if (publicStalePageCache && error instanceof ApiError && error.detail === "public_context_cache_miss") {
@@ -350,10 +360,11 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const sp = (await searchParams) ?? {};
   const normalizedSymbol = normalizedTickerSymbolForRoute(symbol);
   const canonicalPath = canonicalTickerPathForSymbol(normalizedSymbol);
-  const [snapshot, context] = await Promise.all([
+  const [savedSnapshot, context] = await Promise.all([
     loadPublicTickerSnapshot(normalizedSymbol),
     loadTickerPageContext(normalizedSymbol, clampSide(one(sp, "side")), Number(clampLookback(one(sp, "lookback"))), null, false, true),
   ]);
+  const snapshot = "snapshot" in context && context.snapshot ? context.snapshot : savedSnapshot;
   const resolved = hasResolvedTickerProfile(context.profile);
   const snapshotOnly = !resolved && Boolean(context.profile) && usablePublicTickerSnapshot(snapshot, normalizedSymbol);
   const companyName = resolved
@@ -3735,7 +3746,8 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
   const profile = contextBundleResult.profile;
   if (!profile) return <MissingTickerSearchFallback symbol={normalizedSymbol} />;
   if (!useAnonymousTickerSsrShell && !hasResolvedTickerProfile(profile) && !userAgentLooksInteractiveBrowser(requestHeaders.get("user-agent"))) {
-    const snapshot = await loadPublicTickerSnapshot(normalizedSymbol);
+    const snapshot = "snapshot" in contextBundleResult && contextBundleResult.snapshot
+      ? contextBundleResult.snapshot : await loadPublicTickerSnapshot(normalizedSymbol);
     const available = usablePublicTickerSnapshot(snapshot, normalizedSymbol);
     return (
       <div className="space-y-5 py-6">
