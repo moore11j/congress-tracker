@@ -364,3 +364,34 @@ def test_staging_does_not_commit_the_callers_transaction(monkeypatch):
         assert len(db.scalars(select(LeaderboardSnapshot)).all()) == 2
         db.rollback()
         assert [r.payload_json for r in db.scalars(select(LeaderboardSnapshot))] == [original]
+
+@pytest.mark.parametrize("newest", ["normal", "staged", "invalid_json", "incompatible"])
+def test_each_snapshot_decoded_once_and_never_reused_across_requests(monkeypatch, newest):
+    now = datetime.now(timezone.utc)
+    normal = {"score_context_version": top_stocks.TICKER_CONFIRMATION_CONTEXT_VERSION,
+              "candidate_rows": [{"symbol": "AAA", "confirmation_bundle": _bundle("AAA", 84)}]}
+    staged = {"score_context_version": top_stocks.TICKER_CONFIRMATION_CONTEXT_VERSION,
+              "candidate_rows": [{"symbol": "BBB", "confirmation_bundle": _bundle("BBB", 92)}]}
+    if newest == "incompatible":
+        staged["candidate_rows"][0]["confirmation_bundle"]["scoring_version"] = "obsolete"
+    winner = "BBB" if newest == "staged" else "AAA"
+    with _session() as db:
+        db.add_all([
+            LeaderboardSnapshot(leaderboard_key="top_stocks", generated_at=now, payload_json=json.dumps(normal)),
+            LeaderboardSnapshot(leaderboard_key=top_stocks.staged_top_stocks_key(),
+                                generated_at=now + timedelta(minutes=-5 if newest == "normal" else 5),
+                                payload_json="{" if newest == "invalid_json" else json.dumps(staged)),
+        ])
+        db.commit()
+        calls = []
+        parse = top_stocks._payload
+        def decode(raw):
+            calls.append(raw)
+            return parse(raw)
+        monkeypatch.setattr(top_stocks, "_payload", decode)
+        for _ in range(2):
+            calls.clear()
+            result = top_stocks.build_top_stocks_response(db)
+            assert [row["symbol"] for row in result["items"]] == [winner]
+            assert len(calls) == len(set(calls)) == (1 if newest in ("staged", "normal") else 2)
+            result["items"].clear()
