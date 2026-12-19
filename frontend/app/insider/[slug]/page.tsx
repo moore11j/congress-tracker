@@ -195,6 +195,15 @@ function VerifiedBadge() {
   );
 }
 
+// Metadata and page must use the same request-local React cache key. Both
+// read only public fields. Interactive views never populate the shared cache.
+async function shouldReadStoredPublicProfile(): Promise<boolean> {
+  const requestHeaders = await headers();
+  if (!requestMayHavePageAuthState(requestHeaders)) return true;
+  const auth = await optionalPageAuthState();
+  return !auth.token && !auth.hasAuthHint;
+}
+
 export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
   const { slug } = await params;
   const sp = (await searchParams) ?? {};
@@ -204,7 +213,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const profile = await loadPublicInsiderProfile(
     reportingCik, Number(clampLookback(one(sp, "lookback"))),
     one(sp, "issuer").trim().toUpperCase() || undefined,
-    clampPage(one(sp, "recent_trades_page")), true,
+    clampPage(one(sp, "recent_trades_page")), await shouldReadStoredPublicProfile(),
   );
   if (profile.status === "missing") notFound();
   return insiderProfileMetadata(slug, sp, profile);
@@ -219,11 +228,7 @@ export default async function InsiderPage({ params, searchParams }: Props) {
   const issuer = one(sp, "issuer").trim().toUpperCase();
   const chartSymbol = one(sp, "symbol").trim().toUpperCase();
   const recentTradesPage = clampPage(one(sp, "recent_trades_page"));
-  const requestHeaders = await headers();
-  const authState = requestMayHavePageAuthState(requestHeaders)
-    ? await optionalPageAuthState()
-    : { token: null, hasAuthHint: false, entitlementHint: null };
-  const publicStalePageCache = !authState.token && !authState.hasAuthHint;
+  const publicStalePageCache = await shouldReadStoredPublicProfile();
 
   const lookbackDays = Number(lookback);
   const normalizedIssuer = issuer || undefined;
