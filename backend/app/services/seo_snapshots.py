@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     Event,
-    IndexMembership,
     InsiderTransaction,
     InsiderTransactionNormalized,
     Member,
@@ -203,7 +202,6 @@ def _ticker_batch_candidates(db: Session, limit: int, *, include_existing: bool)
     existing = set() if include_existing else _existing_snapshot_keys(db, "ticker")
     price_symbol = func.upper(PriceCache.symbol).label("symbol")
     event_symbol = func.upper(func.coalesce(Event.symbol, "")).label("symbol")
-    index_symbol = func.upper(IndexMembership.symbol).label("symbol")
     latest_price = (
         select(
             price_symbol,
@@ -216,39 +214,36 @@ def _ticker_batch_candidates(db: Session, limit: int, *, include_existing: bool)
         select(
             event_symbol,
             func.count(Event.id).label("event_count"),
+            func.max(Event.ts).filter(
+                Event.event_type.not_in(("congress_trade", "insider_trade"))
+            ).label("latest_other"),
+            func.max(Event.ts).filter(
+                Event.event_type.in_(("congress_trade", "insider_trade"))
+            ).label("latest_disclosure"),
         )
         .where(Event.symbol.is_not(None))
         .group_by(event_symbol)
         .subquery()
     )
-    index_counts = (
-        select(
-            index_symbol,
-            func.count(IndexMembership.id).label("index_count"),
-        )
-        .where(IndexMembership.is_active.is_(True))
-        .group_by(index_symbol)
-        .subquery()
-    )
     ticker_symbol = func.upper(TickerMeta.symbol)
     event_count = func.coalesce(event_counts.c.event_count, 0)
-    index_count = func.coalesce(index_counts.c.index_count, 0)
-    rows = db.execute(
-        select(
-            TickerMeta.symbol,
-            latest_price.c.latest_price_at,
-            event_count.label("event_count"),
-            index_count.label("index_count"),
+    # A disclosure-only page needs real content in the snapshot's latest
+    # twelve events. Require a dated disclosure at the head of that list.
+    eligible = latest_price.c.symbol.is_not(None)
+    if not include_existing:
+        eligible = eligible | (
+            (event_counts.c.latest_disclosure <= _now())
+            & (event_counts.c.latest_other.is_(None)
+               | (event_counts.c.latest_disclosure > event_counts.c.latest_other))
         )
-        .join(latest_price, latest_price.c.symbol == ticker_symbol)
+    rows = db.execute(
+        select(TickerMeta.symbol)
+        .outerjoin(latest_price, latest_price.c.symbol == ticker_symbol)
         .outerjoin(event_counts, event_counts.c.symbol == ticker_symbol)
-        .outerjoin(index_counts, index_counts.c.symbol == ticker_symbol)
-        .where(TickerMeta.company_name.is_not(None))
-        # A named, priced ticker is eligible even without disclosure activity or
-        # index membership (for example CART). Match snapshot indexability.
+        .where(eligible, TickerMeta.company_name.is_not(None))
         .where(func.trim(TickerMeta.company_name) != "")
         .where(ticker_symbol.not_in(existing) if existing else True)
-        .order_by(desc(event_count), desc(latest_price.c.latest_price_at), TickerMeta.symbol)
+        .order_by(desc(event_count), desc(latest_price.c.latest_price_at).nulls_last(), TickerMeta.symbol)
         .limit(limit * 4)
     ).all()
     candidates: list[str] = []

@@ -94,3 +94,52 @@ def test_existing_snapshots_do_not_starve_next_missing_candidate(db):
                 PriceCache(symbol="ZZZ", date="2026-09-25", close=20)])
     db.commit()
     assert _ticker_batch_candidates(db, 1, include_existing=False) == ["ZZZ"]
+
+
+@pytest.mark.parametrize("kind", ["insider_trade", "congress_trade"])
+def test_missing_disclosure_page_has_date_and_no_price(db, kind):
+    stamp = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc)
+    db.add_all([TickerMeta(symbol="ABC", company_name="Example"),
+                event(1, event_type=kind, symbol="abc", ts=stamp)])
+    db.commit()
+    assert _ticker_batch_candidates(db, 1, include_existing=True) == []
+    assert _ticker_batch_candidates(db, 1, include_existing=False) == ["ABC"]
+    snapshot = refresh_ticker_seo_snapshot(db, "ABC")
+    assert snapshot["indexable"] and datetime.fromisoformat(snapshot["data_as_of"]) == stamp
+    data = snapshot["payload"]
+    assert data["price"] is None and data["price_date"] is None
+    assert [s["heading"] for s in data["sections"]] == ["Research Read", "Disclosure Activity"]
+    assert "private_analysis" not in str(data)
+    assert _ticker_batch_candidates(db, 1, include_existing=False) == []
+
+
+def test_missing_pages_require_company_and_nonfuture_disclosure(db):
+    tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
+    db.add_all([TickerMeta(symbol=s, company_name=" " if s == "BLANK" else "Example")
+                for s in ("EMPTY", "BLANK", "FUTURE", "OTHER", "VALID", "NEWER")])
+    db.add_all([event(1, symbol="BLANK"), event(2, symbol="FUTURE", ts=tomorrow),
+                event(3, symbol="OTHER", event_type="institutional_holding"),
+                event(4, symbol="VALID"), event(5, symbol="NEWER"),
+                event(6, symbol="NEWER", event_type="institutional_holding", ts=tomorrow)])
+    db.commit()
+    assert _ticker_batch_candidates(db, 250, include_existing=False) == ["VALID"]
+
+
+def test_ambiguous_latest_event_is_not_disclosure_proof(db):
+    stamp = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc)
+    db.add_all([TickerMeta(symbol="TIE", company_name="Example"),
+                event(1, symbol="TIE", ts=stamp),
+                event(2, symbol="TIE", ts=stamp, event_type="institutional_holding")])
+    db.commit()
+    assert _ticker_batch_candidates(db, 250, include_existing=False) == []
+
+
+def test_disclosures_do_not_expand_batch_or_displace_equally_active_priced_symbol(db):
+    db.add_all([TickerMeta(symbol="AAA", company_name="Unpriced"),
+                TickerMeta(symbol="ZZZ", company_name="Priced"),
+                PriceCache(symbol="ZZZ", date="2026-01-05", close=10),
+                event(1, symbol="AAA"), event(2, symbol="ZZZ")])
+    db.commit()
+    assert _ticker_batch_candidates(db, 1, include_existing=False) == ["ZZZ"]
+    assert _ticker_batch_candidates(db, 2, include_existing=False) == ["ZZZ", "AAA"]
+    assert _ticker_batch_candidates(db, 2, include_existing=True) == ["ZZZ"]
