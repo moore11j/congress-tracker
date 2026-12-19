@@ -1,4 +1,6 @@
 import { cache } from "react";
+import { unstable_cache } from "next/cache";
+import { PUBLIC_STALE_PAGE_REVALIDATE_SECONDS } from "@/lib/api";
 import { ApiError, getInsiderSummary, getInsiderTrades, type InsiderSummary, type SeoEntitySnapshot } from "@/lib/api";
 import { getInsiderDisplayName, insiderSlug, reportingCikFromInsiderSlug } from "@/lib/insider";
 import { appPageMetadata } from "@/lib/marketingMetadata";
@@ -61,13 +63,14 @@ const publicTrades = sharePublicRead<Awaited<ReturnType<typeof getInsiderTrades>
 
 // Share exactly the public data used in the rendered profile with metadata.
 // No request cookies, session tokens, entitlement hints or private endpoints.
-export const loadPublicInsiderProfile = cache(async (
+async function readProfile(
   reportingCik: string, lookbackDays: number, issuer: string | undefined, page: number, stalePageCache: boolean,
-): Promise<InsiderPublicProfile> => {
-  const summaryRequest = () => getInsiderSummary(reportingCik, lookbackDays, issuer, { source: "InsiderPublicProfile", stalePageCache });
-  const tradesRequest = () => getInsiderTrades(reportingCik, lookbackDays, 20, issuer, { page, source: "InsiderPublicTrades", stalePageCache });
+  paired = false,
+): Promise<InsiderPublicProfile> {
+  const summaryRequest = () => getInsiderSummary(reportingCik, lookbackDays, issuer, { source: "InsiderPublicProfile", stalePageCache: stalePageCache && !paired });
+  const tradesRequest = () => getInsiderTrades(reportingCik, lookbackDays, 20, issuer, { page, source: "InsiderPublicTrades", stalePageCache: stalePageCache && !paired });
   const publicRender = stalePageCache && typeof window === "undefined";
-  const key = JSON.stringify([reportingCik, lookbackDays, issuer]);
+  const key = JSON.stringify([reportingCik, lookbackDays, issuer, paired]);
 
   // One cold public page used to occupy both API slots. Resolve its identity
   // before requesting trades. Keep the parallel interactive timeout unchanged.
@@ -92,6 +95,48 @@ export const loadPublicInsiderProfile = cache(async (
     summary: summary.value,
     trades: trades?.reporting_cik === reportingCik ? trades : null,
   };
+}
+
+// A stale fetch can return immediately while Next refreshes it in the
+// background. Two independent fetch caches can therefore start both API
+// calls together even when the render awaits the summary first. Refresh
+// the default public page as one unit. Never persist a failed or partial pair.
+class IncompleteProfile extends Error {
+  // Next logs failed background refreshes. Keep the partial response out of logs.
+  readonly #profile: InsiderPublicProfile;
+  constructor(profile: InsiderPublicProfile) {
+    super("Incomplete public insider profile");
+    this.#profile = profile;
+  }
+  get profile() { return this.#profile; }
+}
+
+const defaultPublicProfile = unstable_cache(async (cik: string) => {
+  const result = await readProfile(cik, 90, undefined, 0, true, true);
+  if (result.status !== "ready" || !result.summary || !result.trades ||
+      result.summary.lookback_days !== 90 || result.trades.lookback_days !== 90 ||
+      (result.trades.page ?? 0) !== 0 || !Array.isArray(result.trades.items)) {
+    const mismatch = result.summary && result.summary.lookback_days !== 90;
+    throw new IncompleteProfile(mismatch
+      ? { status: "unavailable", summary: null, trades: null }
+      : { ...result, trades: null });
+  }
+  return result;
+}, ["insider-public-profile-90-first-v1"], { revalidate: PUBLIC_STALE_PAGE_REVALIDATE_SECONDS });
+
+export const loadPublicInsiderProfile = cache(async (
+  reportingCik: string, lookbackDays: number, issuer: string | undefined, page: number, stalePageCache: boolean,
+): Promise<InsiderPublicProfile> => {
+  if (stalePageCache && typeof window === "undefined" && lookbackDays === 90 &&
+      issuer === undefined && page === 0 && /^[0-9]{10}$/.test(reportingCik)) {
+    try {
+      return await defaultPublicProfile(reportingCik);
+    } catch (error) {
+      if (error instanceof IncompleteProfile) return error.profile;
+      throw error;
+    }
+  }
+  return readProfile(reportingCik, lookbackDays, issuer, page, stalePageCache);
 });
 
 export function resolvedInsiderName(summary: InsiderSummary | null): string | null {
