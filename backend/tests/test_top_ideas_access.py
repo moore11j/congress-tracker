@@ -54,9 +54,12 @@ def test_all_stock_http_routes_enforce_identity_rank_and_evidence_access(monkeyp
 
 def test_public_preview_drops_winners_from_every_section_and_unknown_metadata(monkeypatch):
     from app.routers import leaderboards
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
     app = FastAPI()
     app.include_router(leaderboards.router)
-    app.dependency_overrides[get_db] = lambda: None
+    engine = create_engine("sqlite://")
+    app.dependency_overrides[get_db] = lambda: Session(engine)
     monkeypatch.setattr(leaderboards, "build_top_stocks_response", lambda *a: snapshot())
     monkeypatch.setattr(leaderboards, "read_leaderboard_snapshot", lambda *a: snapshot())
     response = TestClient(app).get("/leaderboards/preview")

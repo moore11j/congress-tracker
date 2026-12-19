@@ -14,7 +14,7 @@ function load(fetcher, overrides={}) {
  vm.runInNewContext(loader,context);return context.loadSnapshot;
 }
 
-function metadataFor(profile, snapshot, searchParams = {}) {
+function metadataFor(profile, snapshot, searchParams = {}, overrides = {}) {
  const exports = {};
  const seoExports = {};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('lib/tickerSeo.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText, {exports:seoExports});
@@ -23,11 +23,39 @@ function metadataFor(profile, snapshot, searchParams = {}) {
   normalizedTickerSymbolForRoute:s=>s.trim().toUpperCase(), canonicalTickerPathForSymbol:s=>`/ticker/${s}`,
   one:(sp,key)=>sp[key]??'',clampSide:()=> 'all',clampLookback:()=> '30',
   loadPublicTickerSnapshot:typeof snapshot === "function" ? snapshot : async()=>snapshot, loadTickerPageContext:async()=>({profile,bundle:null}),
-  tickerCompanyName:t=>t.name,
+  tickerCompanyName:t=>t.name, headers:async()=>new Headers(), requestMayHavePageAuthState:()=>false,
+  ...overrides,
   appPageMetadata:(path,metadata)=>({...metadata,alternates:{canonical:`https://app.walnutmarkets.com${path}`}})};
  vm.runInNewContext(ts.transpileModule(section,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,context);
  return exports.generateMetadata({params:Promise.resolve({symbol:'CART'}),searchParams:Promise.resolve(searchParams)});
 }
+
+test('interactive account metadata never races the page or embeds private context',async()=>{
+ for (const auth of [{token:'private-value',hasAuthHint:false},{token:null,hasAuthHint:true}]) {
+  const forbidden=()=>{throw new Error('unexpected second ticker read')};
+  const result=await metadataFor(null,forbidden,{},{
+   requestMayHavePageAuthState:()=>true, userAgentLooksInteractiveBrowser:()=>true,
+   optionalPageAuthState:async()=>auth, loadTickerPageContext:forbidden,
+  });
+  assert.equal(result.title,'CART Stock Research | Walnut');
+  assert.doesNotMatch(JSON.stringify(result),/private-value/);
+  assert.equal(result.alternates.canonical,'https://app.walnutmarkets.com/ticker/CART');
+  assert.equal(result.robots.index,true);
+ }
+});
+
+test('crawler and cookie-only requests still require public evidence',async()=>{
+ for (const interactive of [false,true]) {
+  let reads=0;
+  const result=await metadataFor(null,null,{},{
+   requestMayHavePageAuthState:()=>true,userAgentLooksInteractiveBrowser:()=>interactive,
+   optionalPageAuthState:async()=>({token:null,hasAuthHint:false}),
+   loadTickerPageContext:async()=>{reads++;return {profile:null,bundle:null}},
+  });
+  assert.equal(reads,1);
+  assert.match(result.title,/Unavailable/);
+ }
+});
 
 test('CART stays indexable without an SEO snapshot or multiple populated modules',async()=>{
  const profile={ticker:{symbol:'CART',name:'Maplebear Inc.',identity_status:'resolved'}};

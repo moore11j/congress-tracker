@@ -141,7 +141,10 @@ def test_public_preview_real_middleware_with_one_heavy_slot(monkeypatch):
     monkeypatch.setattr(main, "_HEAVY_ROUTE_WAIT_SECONDS", .10)
     monkeypatch.setattr(leaderboards, "build_top_stocks_response", read)
     monkeypatch.setattr(leaderboards, "read_leaderboard_snapshot", lambda *a: {"items": []})
-    monkeypatch.setitem(main.app.dependency_overrides, leaderboards.get_db, lambda: object())
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    engine = create_engine("sqlite://")
+    monkeypatch.setitem(main.app.dependency_overrides, leaderboards.get_db, lambda: Session(engine))
     async def run():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="https://test") as client:
             endpoint = "/api/leaderboards/preview?version=2"

@@ -360,6 +360,21 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const sp = (await searchParams) ?? {};
   const normalizedSymbol = normalizedTickerSymbolForRoute(symbol);
   const canonicalPath = canonicalTickerPathForSymbol(normalizedSymbol);
+  // The interactive page already loads its own context. A separate anonymous
+  // metadata lookup races that build and can describe a working page as down.
+  // Only use the route symbol here. Never copy private data into metadata.
+  const requestHeaders = await headers();
+  if (requestMayHavePageAuthState(requestHeaders) &&
+      userAgentLooksInteractiveBrowser(requestHeaders.get("user-agent"))) {
+    const auth = await optionalPageAuthState();
+    if (auth.token || auth.hasAuthHint) {
+      return appPageMetadata(canonicalPath, {
+        title: `${normalizedSymbol} Stock Research | Walnut`,
+        description: `Explore ${normalizedSymbol} on Walnut Markets.`,
+        robots: { index: true, follow: true },
+      });
+    }
+  }
   const [savedSnapshot, context] = await Promise.all([
     loadPublicTickerSnapshot(normalizedSymbol),
     loadTickerPageContext(normalizedSymbol, clampSide(one(sp, "side")), Number(clampLookback(one(sp, "lookback"))), null, false, true),
