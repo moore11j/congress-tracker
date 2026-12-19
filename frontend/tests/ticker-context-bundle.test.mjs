@@ -16,7 +16,9 @@ test("ticker page uses context bundle for above-the-fold ticker context with old
   assert.match(api, /context_version: TICKER_CONTEXT_BUNDLE_CACHE_VERSION/);
   assert.match(api, /component: "context-bundle"/);
   assert.match(api, /requestSource: params\?\.requestSource \?\? \(typeof window === "undefined" \? "ssr" : "client"\)/);
-  assert.match(api, /const tickerContextBundleServerInflight = new Map<string, Promise<TickerContextBundleResponse>>\(\)/);
+  assert.match(api, /type TickerReadResult<T extends boolean> = TickerContextBundleResponse \| \(T extends true \? PublicTickerSnapshotResult : never\)/);
+  assert.match(api, /const tickerContextBundleServerInflight = new Map<string, Promise<TickerReadResult<boolean>>>\(\)/);
+  assert.match(api, /public_snapshot: acceptsSnapshot \? "1" : undefined/);
   assert.match(api, /const canShareServerRequest = typeof window === "undefined" && !params\?\.authToken && !params\?\.signal/);
   assert.match(tickerPage, /getTickerContextBundle\(normalizedSymbol/);
   assert.match(tickerPage, /source: "TickerContextBundle"/);

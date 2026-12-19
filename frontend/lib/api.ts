@@ -5493,9 +5493,11 @@ export async function getPeerCompare(
   );
 }
 
-const tickerContextBundleServerInflight = new Map<string, Promise<TickerContextBundleResponse>>();
+type PublicTickerSnapshotResult = { kind: "public_ticker_snapshot"; snapshot: SeoEntitySnapshot };
+type TickerReadResult<T extends boolean> = TickerContextBundleResponse | (T extends true ? PublicTickerSnapshotResult : never);
+const tickerContextBundleServerInflight = new Map<string, Promise<TickerReadResult<boolean>>>();
 
-export async function getTickerContextBundle(
+export async function getTickerContextBundle<AcceptSnapshot extends boolean = false>(
   symbol: string,
   params?: {
     side?: string;
@@ -5507,14 +5509,18 @@ export async function getTickerContextBundle(
     source?: string;
     requestSource?: "ssr" | "client" | "visibility";
     stalePageCache?: boolean;
+    acceptPublicSnapshot?: AcceptSnapshot;
   },
-): Promise<TickerContextBundleResponse> {
+): Promise<TickerReadResult<AcceptSnapshot>> {
+  const acceptsSnapshot = typeof window === "undefined" && params?.acceptPublicSnapshot &&
+    params.stalePageCache && !params.authToken && !params.activeUser;
   const url = buildApiUrl(`/api/tickers/${tickerPathSymbol(symbol)}/context-bundle`, {
     side: params?.side ?? "all",
     limit: params?.limit ?? 3,
     lookback_days: params?.lookback_days,
     context_version: TICKER_CONTEXT_BUNDLE_CACHE_VERSION,
     cached_only: params?.stalePageCache && !params?.authToken && !params?.activeUser ? "true" : undefined,
+    public_snapshot: acceptsSnapshot ? "1" : undefined,
   });
   const headers = authHeaders(params?.authToken);
   if (params?.activeUser) headers["X-Walnut-Active-User"] = "browser";
@@ -5529,14 +5535,15 @@ export async function getTickerContextBundle(
   } satisfies ApiRequestInit;
   const canShareServerRequest = typeof window === "undefined" && !params?.authToken && !params?.signal;
   if (!canShareServerRequest) {
-    return fetchJson<TickerContextBundleResponse>(url, requestInit);
+    return fetchJson<TickerReadResult<AcceptSnapshot>>(url, requestInit);
   }
 
   const inflightKey = `${url}|active=${params?.activeUser ? "1" : "0"}|source=${requestInit.requestSource ?? ""}`;
+  // The URL includes the opt-in. A bundle-only caller cannot join a snapshot read.
   const existing = tickerContextBundleServerInflight.get(inflightKey);
-  if (existing) return existing;
+  if (existing) return existing as Promise<TickerReadResult<AcceptSnapshot>>;
 
-  const promise = fetchJson<TickerContextBundleResponse>(url, requestInit).finally(() => {
+  const promise = fetchJson<TickerReadResult<AcceptSnapshot>>(url, requestInit).finally(() => {
     tickerContextBundleServerInflight.delete(inflightKey);
   });
   tickerContextBundleServerInflight.set(inflightKey, promise);

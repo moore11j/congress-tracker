@@ -101,3 +101,21 @@ test('a cold public context uses the snapshot without starting a profile rebuild
  const result=await context.loadContext('NVDA','all',365,null,false,true);
  assert.equal(result.profile.ticker.identity_status,'loading');assert.equal(result.bundle,null);
 });
+
+test('the renderer keeps dated public research separate from a live bundle', async () => {
+ const code=source.slice(source.indexOf('const loadTickerPageContext ='),start);
+ const compiled=ts.transpileModule(code+'\nglobalThis.read = loadTickerPageContext;', {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ const snapshot={data_as_of:'2026-12-10',payload:{symbol:'HCA'}};
+ const context={cache:fn=>fn, ApiError, Error, TICKER_CONTEXT_SSR_TIMEOUT_MS:2500,
+  withinTickerLoadBudget:p=>p, fallbackTickerProfile:symbol=>({symbol,loading:true}),
+  usablePublicTickerSnapshot:(s,symbol)=>s===snapshot && s.payload.symbol===symbol,
+  isRecoverableTickerProfileError:()=>false,
+  getTickerContextBundle:async()=>({kind:'public_ticker_snapshot',snapshot})};
+ vm.runInNewContext(compiled,context);
+ const result=await context.read('HCA','all',365,null,false,true);
+ assert.equal(result.bundle,null);
+ assert.equal(result.snapshot,snapshot);
+ assert.equal(result.profile.loading,true);
+ await assert.rejects(context.read('MSGR','all',365,null,false,true),/Invalid public/);
+ await assert.rejects(context.read('HCA','all',365,'token',true,false),/Invalid public/);
+});

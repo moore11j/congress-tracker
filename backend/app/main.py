@@ -24,6 +24,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.request_admission import acquire_without_blocking
+from app.public_preview import public_preview
 from app.services.response_memory_cache import ResponseMemoryCache
 
 from fastapi import FastAPI, Depends, Query, HTTPException, Request
@@ -2916,6 +2917,13 @@ def _normalized_events_public_query(request: Request) -> list[tuple[str, str]]:
     return normalized
 
 
+def _accepts_public_snapshot(request: Request) -> bool:
+    return request.query_params.get("public_snapshot") == "1" and not any(
+        key in request.headers for key in ("authorization", "cookie", "x-ct-entitlement-tier",
+                                          "x-walnut-active-user", "x-api-key")
+    )
+
+
 def _normalized_ticker_context_bundle_public_query(request: Request) -> list[tuple[str, str]]:
     params = request.query_params
     side = _normalized_public_string(params.get("side"), default="all") or "all"
@@ -2923,6 +2931,7 @@ def _normalized_ticker_context_bundle_public_query(request: Request) -> list[tup
         side = "all"
     return [
         ("cached_only", _normalized_public_bool(params.get("cached_only"), default=False)),
+        ("public_snapshot", "1" if _accepts_public_snapshot(request) else "0"),
         ("side", side),
         ("limit", str(_normalized_public_int(params.get("limit"), default=3, minimum=1, maximum=3))),
         ("lookback_days", str(_normalized_public_int(params.get("lookback_days"), default=30, minimum=1, maximum=365))),
@@ -3611,6 +3620,8 @@ async def log_slow_requests(request: Request, call_next):
 
 @app.middleware("http")
 async def public_get_response_cache(request: Request, call_next):
+    if request.url.path == "/api/leaderboards/preview":
+        return await public_preview(request, call_next)
     cache_key = _public_get_cache_key(request)
     cache_key_hash = _public_get_cache_key_hash(cache_key) if cache_key else None
     complete_data_path = _is_public_get_complete_data_path(request.url.path) if cache_key else False
@@ -3698,7 +3709,7 @@ async def public_get_response_cache(request: Request, call_next):
                 _PUBLIC_GET_RESPONSE_INFLIGHT.pop(cache_key, None)
             inflight_event.set()
         raise
-    if not cache_key or response.status_code != 200:
+    if not cache_key or response.status_code != 200 or getattr(request.state, "dated_public_research", False):
         if cache_key and inflight_leader and inflight_event is not None:
             with _PUBLIC_GET_RESPONSE_CACHE_LOCK:
                 _PUBLIC_GET_RESPONSE_INFLIGHT.pop(cache_key, None)
@@ -7080,6 +7091,7 @@ def _ticker_context_bundle_cache_get(
     user_segment: str,
     started_at: float,
     allow_stale: bool = False,
+    strict_read: bool = False,
 ) -> dict[str, Any] | None:
     memory_cached = _ticker_context_bundle_memory_cache_get(
         cache_key,
@@ -7095,6 +7107,8 @@ def _ticker_context_bundle_cache_get(
         row = db.get(TickerContextBundleCache, cache_key)
     except Exception:
         db.rollback()
+        if strict_read:
+            raise
         logger.debug("ticker_bundle_cache_lookup_failed symbol=%s user_segment=%s", symbol, user_segment, exc_info=True)
         return None
     if row is None:
@@ -7402,6 +7416,7 @@ def _ticker_context_bundle_cached_for_segment(
     lookback_days: int,
     started_at: float,
     public_snapshot: bool = False,
+    strict_read: bool = False,
 ) -> dict[str, Any] | None:
     normalized_symbol = normalize_symbol(symbol)
     if not normalized_symbol:
@@ -7413,12 +7428,21 @@ def _ticker_context_bundle_cached_for_segment(
         limit=max(1, min(int(limit or 3), 3)),
         lookback_days=CONFIRMATION_SIGNAL_WINDOW_DAYS,
     )
+    if public_snapshot and strict_read and not db.in_transaction():
+        # A live reader may already be finishing this exact canonical build.
+        # Wait only before checkout. Never use another reader's private result.
+        with _TICKER_CONTEXT_BUNDLE_INFLIGHT_LOCK:
+            state = _TICKER_CONTEXT_BUNDLE_INFLIGHT.get(cache_key)
+            event = state.get("event") if state else None
+        if isinstance(event, threading.Event):
+            event.wait(timeout=0.75)
     cached = _ticker_context_bundle_cache_get(
         db,
         cache_key,
         symbol=normalized_symbol,
         user_segment=user_segment,
         started_at=started_at,
+        strict_read=strict_read,
     )
     if cached is not None or not public_snapshot:
         return cached
@@ -7428,6 +7452,8 @@ def _ticker_context_bundle_cached_for_segment(
                                     symbol=normalized_symbol, now=datetime.now(timezone.utc))
     except Exception:
         db.rollback()
+        if strict_read:
+            raise
         logger.debug("public_ticker_snapshot_read_failed symbol=%s", normalized_symbol, exc_info=True)
         return None
     if payload is not None and _ticker_context_bundle_cache_payload_is_complete(payload, allow_stale_quote=True):
@@ -7526,6 +7552,32 @@ def _is_direct_context_bundle_cached_only_request(request: Request) -> bool:
     return False
 
 
+def _dated_public_research(db: Session, symbol: str) -> dict[str, Any] | None:
+    """A saved public page is not a context bundle. Require matching dated evidence."""
+    row = get_seo_snapshot(db, "ticker", symbol)
+    if (not row or row.get("indexable") is not True or row.get("entity_type") != "ticker"
+            or row.get("entity_key") != symbol):
+        return None
+    content = row.get("payload")
+    if not isinstance(content, dict) or content.get("symbol") != symbol:
+        return None
+    try:
+        stamp = datetime.fromisoformat(row["data_as_of"])
+    except (KeyError, ValueError, TypeError):
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    if stamp > datetime.now(timezone.utc):
+        return None
+    name, sections = content.get("company_name"), content.get("sections")
+    if not isinstance(name, str) or not name.strip() or not isinstance(sections, list):
+        return None
+    if not sections or not all(isinstance(s, dict) and all(
+            isinstance(s.get(k), str) and s[k].strip() for k in ("heading", "body")) for s in sections):
+        return None
+    return row
+
+
 def _ticker_context_bundle_cached_or_live_response(
     request: Request,
     db: Session,
@@ -7539,6 +7591,7 @@ def _ticker_context_bundle_cached_or_live_response(
 ) -> Any:
     started_at = perf_counter()
     normalized_symbol = normalize_symbol(symbol) or symbol
+    snapshot_allowed = cached_only and _accepts_public_snapshot(request)
     cached = _ticker_context_bundle_cached_for_segment(
         db,
         symbol=symbol,
@@ -7548,6 +7601,7 @@ def _ticker_context_bundle_cached_or_live_response(
         lookback_days=lookback_days,
         started_at=started_at,
         public_snapshot=cached_only,
+        strict_read=snapshot_allowed,
     )
     if cached is not None:
         projected = _project_ticker_context_bundle_for_entitlements(
@@ -7565,6 +7619,15 @@ def _ticker_context_bundle_cached_or_live_response(
         )
         return projected
     if cached_only:
+        # Only callers that understand the dated alternative may receive it.
+        # The standard context endpoint and monitoring probes still require a bundle.
+        if snapshot_allowed and normalize_symbol(symbol):
+            snapshot = _dated_public_research(db, normalized_symbol)
+            if snapshot is not None:
+                # The application cache should prefer a newly prepared bundle on the next read.
+                request.state.dated_public_research = True
+                logger.info("public_ticker_snapshot_served symbol=%s", normalized_symbol)
+                return {"kind": "public_ticker_snapshot", "snapshot": snapshot}
         # Anonymous page rendering must not fan out into a full research build.
         # The frontend can render the dated public SEO snapshot on a cache miss.
         raise HTTPException(status_code=503, detail="public_context_cache_miss", headers={"Retry-After": "60"})
