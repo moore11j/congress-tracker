@@ -50,23 +50,30 @@ def staged_top_stocks_key() -> str:
     return f"{TOP_STOCKS_LEADERBOARD_KEY}:{CONFIRMATION_SCORING_VERSION}"
 
 
-def _selected_snapshot(db: Session):
+def _selected_payload(db: Session) -> dict[str, Any] | None:
     snapshots = db.scalars(select(LeaderboardSnapshot).where(
         LeaderboardSnapshot.leaderboard_key.in_([TOP_STOCKS_LEADERBOARD_KEY, staged_top_stocks_key()])
     ).order_by(LeaderboardSnapshot.generated_at.desc())).all()
     # A prepared provider generation is invisible to workers using another
     # scoring version. A newer normal scheduled refresh naturally supersedes it.
+    # Parse each candidate universe at most once per request. The returned
+    # dictionary belongs to this call and is never shared across viewers.
+    legacy = None
     for snapshot in snapshots:
-        payload = _payload(snapshot.payload_json) or {}
+        payload = _payload(snapshot.payload_json)
+        if payload is None:
+            continue
+        if snapshot.leaderboard_key == TOP_STOCKS_LEADERBOARD_KEY:
+            legacy = payload
         candidates = payload.get("candidate_rows")
         if (payload.get("score_context_version") == TICKER_CONFIRMATION_CONTEXT_VERSION
                 and isinstance(candidates, list) and candidates
                 and all(isinstance(row, dict) and isinstance(row.get("confirmation_bundle"), dict)
                         and row["confirmation_bundle"].get("scoring_version") == CONFIRMATION_SCORING_VERSION
                         for row in candidates)):
-            return snapshot
+            return payload
     # Preserve the canonical-cache override path for a legacy snapshot.
-    return next((row for row in snapshots if row.leaderboard_key == TOP_STOCKS_LEADERBOARD_KEY), None)
+    return legacy
 
 
 def build_top_stocks_response(db: Session, *, entitlements=None) -> dict[str, Any]:
@@ -76,10 +83,7 @@ def build_top_stocks_response(db: Session, *, entitlements=None) -> dict[str, An
     Keep the entire candidate universe so a refreshed score can enter or leave
     the top ten and every filter is ranked from the same evidence.
     """
-    snapshot = _selected_snapshot(db)
-    if snapshot is None:
-        return _empty_response()
-    payload = _payload(snapshot.payload_json)
+    payload = _selected_payload(db)
     if payload is None:
         return _empty_response()
     if payload.get("score_context_version") != TICKER_CONFIRMATION_CONTEXT_VERSION:

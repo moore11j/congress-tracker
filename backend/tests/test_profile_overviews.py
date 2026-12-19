@@ -245,7 +245,7 @@ def test_profiles_summary_cache_ignores_payload_without_activity_mix():
     )
     db.commit()
 
-    assert _profile_overview_persistent_key(key).startswith("profile-overview:v20:")
+    assert _profile_overview_persistent_key(key).startswith("profile-overview:v32:")
     assert _profile_overview_database_cache_get(db, key, now=now) is None
 
 
@@ -353,11 +353,11 @@ def test_profile_overview_prewarm_warms_public_and_entitled_summaries(monkeypatc
     result = _run_profile_overview_prewarm(force_refresh=True)
 
     assert [key for _, key in seen_keys] == [
+        ("profiles_institutions_overview", None, None, False),
+        ("profiles_institutions_overview", None, None, True),
         ("profiles_summary", "all", 25, False, True, 5),
         ("profiles_summary", "all", 25, True, True, 5),
         ("profiles_congress_overview", "all", 365, CONGRESS_OVERVIEW_CACHE_VERSION),
-        ("profiles_institutions_overview", None, None, False),
-        ("profiles_institutions_overview", None, None, True),
         ("profiles_insiders_overview", "", 365),
         ("profiles_departments_overview", None, 365, DEPARTMENTS_OVERVIEW_CACHE_VERSION),
     ]
@@ -663,6 +663,14 @@ def test_insiders_overview_uses_normalized_open_market_transactions():
     assert payload["cluster_buying"][0]["unique_insiders"] == 2
 
 
+def _add_filing_coverage(db):
+    # Coverage is sourced from filings even when a position already exists.
+    for p in list(db.new):
+        if isinstance(p, InstitutionalPosition):
+            db.add(InstitutionalFiling(id=p.filing_id, cik=p.cik, filing_date=p.filing_date,
+                                       report_year=p.report_year, report_quarter=p.report_quarter, form_type="13F-HR"))
+
+
 def test_institutions_overview_compares_previous_quarter_and_classifies_mega_cap_tech():
     db = _db()
     filing_date = date(2026, 8, 1)
@@ -752,6 +760,7 @@ def test_institutions_overview_compares_previous_quarter_and_classifies_mega_cap
             ),
         ]
     )
+    _add_filing_coverage(db)
     db.commit()
 
     payload = institutions_overview(db, include_details=True)
@@ -853,6 +862,7 @@ def test_institutions_overview_skips_sparse_newer_period():
                 filing_date=date(2026, 8, 1),
             )
         )
+    _add_filing_coverage(db)
     db.commit()
 
     payload = institutions_overview(db, include_details=True)

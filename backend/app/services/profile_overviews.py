@@ -269,6 +269,8 @@ def insiders_overview(db: Session, *, period_days: int = 365, sector: str | None
     }
 
 
+
+
 def institutions_overview(db: Session, *, year: int | None = None, quarter: int | None = None, include_details: bool = False) -> dict[str, Any]:
     if not include_details:
         return {
@@ -313,13 +315,10 @@ def institutions_overview(db: Session, *, year: int | None = None, quarter: int 
     previous_period = _previous_comparable_institutional_period(db, report_year, report_quarter)
     table_previous_period = previous_period or _previous_institutional_period_with_data(db, report_year, report_quarter)
     prev_year, prev_quarter = previous_period if previous_period is not None else (None, None)
-    period_filter = [InstitutionalPosition.report_year == report_year, InstitutionalPosition.report_quarter == report_quarter]
-    change_filter = [InstitutionalPositionChange.report_year == report_year, InstitutionalPositionChange.report_quarter == report_quarter]
-    previous_position_filter = [InstitutionalPosition.report_year == prev_year, InstitutionalPosition.report_quarter == prev_quarter] if previous_period is not None else []
-    previous_change_filter = [InstitutionalPositionChange.report_year == prev_year, InstitutionalPositionChange.report_quarter == prev_quarter] if previous_period is not None else []
-
-    total_value = db.execute(select(func.sum(InstitutionalPosition.value_usd)).where(*period_filter)).scalar_one()
-    previous_total_value = db.execute(select(func.sum(InstitutionalPosition.value_usd)).where(*previous_position_filter)).scalar_one() if previous_position_filter else None
+    activity, totals = _institutional_activity(db, available_periods, period, previous_period)
+    tracked_institutions, total_value, increases, decreases, net_change = totals[period]
+    (previous_tracked_institutions, previous_total_value, previous_increases,
+     previous_decreases, previous_net_change) = totals.get(previous_period, (None,) * 5)
     mapped_sector_value = db.execute(
         select(func.sum(InstitutionalSymbolSummary.total_value_usd)).where(
             InstitutionalSymbolSummary.report_year == report_year,
@@ -341,14 +340,6 @@ def institutions_overview(db: Session, *, year: int | None = None, quarter: int 
         and previous_sector_mapping_coverage_pct >= 60
         and min(sector_mapping_coverage_pct, previous_sector_mapping_coverage_pct) / max(sector_mapping_coverage_pct, previous_sector_mapping_coverage_pct) >= 0.8
     )
-    tracked_institutions = db.execute(select(func.count(func.distinct(InstitutionalPosition.cik))).where(*period_filter)).scalar_one()
-    previous_tracked_institutions = db.execute(select(func.count(func.distinct(InstitutionalPosition.cik))).where(*previous_position_filter)).scalar_one() if previous_position_filter else None
-    increases = db.execute(select(func.count()).select_from(InstitutionalPositionChange).where(*change_filter, InstitutionalPositionChange.shares_delta > 0)).scalar_one()
-    previous_increases = db.execute(select(func.count()).select_from(InstitutionalPositionChange).where(*previous_change_filter, InstitutionalPositionChange.shares_delta > 0)).scalar_one() if previous_change_filter else None
-    decreases = db.execute(select(func.count()).select_from(InstitutionalPositionChange).where(*change_filter, InstitutionalPositionChange.shares_delta < 0)).scalar_one()
-    previous_decreases = db.execute(select(func.count()).select_from(InstitutionalPositionChange).where(*previous_change_filter, InstitutionalPositionChange.shares_delta < 0)).scalar_one() if previous_change_filter else None
-    net_change = db.execute(select(func.sum(InstitutionalPositionChange.value_delta_usd)).where(*change_filter)).scalar_one()
-    previous_net_change = db.execute(select(func.sum(InstitutionalPositionChange.value_delta_usd)).where(*previous_change_filter)).scalar_one() if previous_change_filter else None
 
     return {
         "status": "ok",
@@ -378,7 +369,7 @@ def institutions_overview(db: Session, *, year: int | None = None, quarter: int 
         "top_institutions": _top_institutions(db, report_year, report_quarter, previous_period=table_previous_period),
         "position_changes": _institutional_position_changes(db, report_year, report_quarter),
         "sector_exposure": _institution_sector_exposure(db),
-        "institutional_activity_over_time": _institutional_activity_over_time(db),
+        "institutional_activity_over_time": activity,
         "most_widely_held": _most_widely_held(db, report_year, report_quarter),
         "largest_new_positions": _institutional_position_changes(db, report_year, report_quarter, change_types=("new", "new_position"), limit=8),
         "largest_exits": _institutional_position_changes(db, report_year, report_quarter, change_types=("exit", "exited"), limit=8, descending=False),
@@ -1956,10 +1947,11 @@ def _institution_sector_exposure(db: Session) -> list[dict[str, Any]]:
     return _allocation_payload(buckets)
 
 
-def _institutional_activity_over_time(db: Session) -> list[dict[str, Any]]:
-    periods = list(reversed(_complete_institutional_periods(db, _institutional_periods(db))[:8]))
-    if not periods:
-        return []
+def _institutional_activity(db: Session, available_periods, current, previous):
+    """Read chart and summary inputs together, keeping raw nullable sums for the summary."""
+    chart_periods = list(reversed(_complete_institutional_periods(db, available_periods)[:8]))
+    # Explicit requests may refer to a sparse quarter or one outside the chart.
+    periods = list(dict.fromkeys([*chart_periods, current] + ([previous] if previous else [])))
 
     change_rows = db.execute(
         select(
@@ -1985,6 +1977,14 @@ def _institutional_activity_over_time(db: Session) -> list[dict[str, Any]]:
         .where(tuple_(InstitutionalPosition.report_year, InstitutionalPosition.report_quarter).in_(periods))  # type: ignore[name-defined]
         .group_by(InstitutionalPosition.report_year, InstitutionalPosition.report_quarter)
     ).all()
+    # SQL COUNT returns zero for an absent group, SUM stays unknown. The chart
+    # alone uses zero for missing values. Never feed those zeros to the summary.
+    change_metrics = {(y, q): (inc, dec, net) for y, q, _, _, inc, dec, net in change_rows}
+    position_metrics = {(y, q): (holders, value) for y, q, _, holders, value in position_rows}
+    totals = {
+        key: (*position_metrics.get(key, (0, None)), *change_metrics.get(key, (0, 0, None)))
+        for key in periods
+    }
     changes = {
         (int(year), int(quarter)): (
             float(increases or 0),
@@ -1999,7 +1999,7 @@ def _institutional_activity_over_time(db: Session) -> list[dict[str, Any]]:
         (int(year), int(quarter)): (int(total_positions or 0), int(tracked_institutions or 0), float(portfolio_value or 0))
         for year, quarter, total_positions, tracked_institutions, portfolio_value in position_rows
     }
-    return [
+    chart = [
         {
             "period": f"Q{quarter} {year}",
             "position_increase_value": _float_or_int(changes.get((year, quarter), (0.0, 0.0))[0]) or 0,
@@ -2011,8 +2011,9 @@ def _institutional_activity_over_time(db: Session) -> list[dict[str, Any]]:
             "tracked_institutions": positions.get((year, quarter), (0, 0, 0.0))[1],
             "portfolio_value": _float_or_int(positions.get((year, quarter), (0, 0, 0.0))[2]) or 0,
         }
-        for year, quarter in periods
+        for year, quarter in chart_periods
     ]
+    return chart, totals
 
 
 def _most_widely_held(db: Session, year: int, quarter: int, *, limit: int = 8) -> list[dict[str, Any]]:
