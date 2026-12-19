@@ -115,7 +115,7 @@ def _clamped_batch_limit(limit: int) -> int:
     return max(1, min(int(limit or 1), SEO_BATCH_MAX_LIMIT))
 
 
-def get_seo_snapshot(db: Session, entity_type: SeoEntityType, entity_key: str) -> dict[str, Any] | None:
+def get_seo_snapshot(db: Session, entity_type: SeoEntityType, entity_key: str, *, allow_disclosure: bool = False) -> dict[str, Any] | None:
     normalized_key = normalize_snapshot_key(entity_type, entity_key)
     if not normalized_key:
         return None
@@ -126,6 +126,9 @@ def get_seo_snapshot(db: Session, entity_type: SeoEntityType, entity_key: str) -
         )
     ).scalar_one_or_none()
     if row is None:
+        if allow_disclosure and entity_type == "ticker" and normalized_key == entity_key:
+            from app.services.public_ticker_snapshot import disclosed_issuer_page
+            return disclosed_issuer_page(db, normalized_key, _now())
         return None
     return seo_snapshot_row_payload(row)
 
