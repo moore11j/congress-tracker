@@ -12,17 +12,68 @@ export type InsiderPublicProfile = {
   retryable?: boolean;
 };
 
+// Smooth short bursts from this server without changing API admission. At
+// most two more pages wait here. On overflow or timeout the original API
+// guard still decides, with no retries or synthetic successful responses.
+let publicReads = 0;
+const waiting: Array<() => void> = [];
+async function dispatchPublicRead<T>(start: () => Promise<T>): Promise<T> {
+  if (publicReads < 2) {
+    publicReads++;
+  } else {
+    if (waiting.length >= 2) return start();
+    const reserved = await new Promise<boolean>((resolve) => {
+      const take = () => { clearTimeout(timer); resolve(true); };
+      const timer = setTimeout(() => {
+        waiting.splice(waiting.indexOf(take), 1);
+        resolve(false);
+      }, 2000);
+      waiting.push(take);
+    });
+    if (!reserved) return start();
+  }
+  try {
+    return await start();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else publicReads--;
+  }
+}
+
+// React cache only covers one render. Overlapping public renders on the
+// same server can also share an outstanding read. Never retain its result,
+// share interactive reads or pass any caller's session into this map.
+function sharePublicRead<T>() {
+  const pending = new Map<string, Promise<T>>();
+  return (key: string, start: () => Promise<T>) => {
+    const current = pending.get(key);
+    if (current) return current;
+    if (pending.size >= 64) return dispatchPublicRead(start);
+    const request = dispatchPublicRead(start).finally(() => pending.delete(key));
+    pending.set(key, request);
+    return request;
+  };
+}
+
+const publicSummary = sharePublicRead<InsiderSummary>();
+const publicTrades = sharePublicRead<Awaited<ReturnType<typeof getInsiderTrades>>>();
+
 // Share exactly the public data used in the rendered profile with metadata.
 // No request cookies, session tokens, entitlement hints or private endpoints.
 export const loadPublicInsiderProfile = cache(async (
   reportingCik: string, lookbackDays: number, issuer: string | undefined, page: number, stalePageCache: boolean,
 ): Promise<InsiderPublicProfile> => {
-  // Cold public reads can legitimately exceed the interactive 4.5-second
-  // budget. Let the persistent cache fill instead of discarding valid identity.
-  const read = <T,>(promise: Promise<T>, label: string) => stalePageCache ? promise : withServerTimeout(promise, label);
-  const [summary, trades] = await Promise.allSettled([
-    read(getInsiderSummary(reportingCik, lookbackDays, issuer, { source: "InsiderPublicProfile", stalePageCache }), "Insider summary"),
-    read(getInsiderTrades(reportingCik, lookbackDays, 20, issuer, { page, source: "InsiderPublicTrades", stalePageCache }), "Insider trades"),
+  const summaryRequest = () => getInsiderSummary(reportingCik, lookbackDays, issuer, { source: "InsiderPublicProfile", stalePageCache });
+  const tradesRequest = () => getInsiderTrades(reportingCik, lookbackDays, 20, issuer, { page, source: "InsiderPublicTrades", stalePageCache });
+  const publicRender = stalePageCache && typeof window === "undefined";
+  const key = JSON.stringify([reportingCik, lookbackDays, issuer]);
+
+  // One cold public page used to occupy both API slots. Resolve its identity
+  // before requesting trades. Keep the parallel interactive timeout unchanged.
+  const [summary, interactiveTrades] = await Promise.allSettled([
+    publicRender ? publicSummary(key, summaryRequest) : withServerTimeout(summaryRequest(), "Insider summary"),
+    publicRender ? null : withServerTimeout(tradesRequest(), "Insider trades"),
   ]);
   if (summary.status === "rejected") {
     const missing = summary.reason instanceof ApiError && summary.reason.status === 404;
@@ -33,10 +84,13 @@ export const loadPublicInsiderProfile = cache(async (
   if (availability.locked || /loading|unavailable|unresolved|error|locked|auth_required/i.test(`${availability.status ?? ""} ${availability.availability_status ?? ""}`)) {
     return { status: "unavailable", summary: null, trades: null };
   }
+  const trades = publicRender
+    ? await publicTrades(JSON.stringify([key, page]), tradesRequest).catch(() => null)
+    : interactiveTrades.status === "fulfilled" ? interactiveTrades.value : null;
   return {
     status: "ready",
     summary: summary.value,
-    trades: trades.status === "fulfilled" && trades.value.reporting_cik === reportingCik ? trades.value : null,
+    trades: trades?.reporting_cik === reportingCik ? trades : null,
   };
 });
 
