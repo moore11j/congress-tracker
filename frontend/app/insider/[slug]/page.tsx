@@ -256,14 +256,19 @@ export default async function InsiderPage({ params, searchParams }: Props) {
 
   const stockSymbol = chartSymbol || issuer || summary.primary_symbol || undefined;
   const needsHeaderFallback = !summary.primary_company_name || !summary.primary_role;
-  const headerTradesResult = needsHeaderFallback
+  // The header uses the first five trades, regardless of the visible page.
+  const firstPage = publicStalePageCache && recentTradesPage === 0 &&
+    publicProfile.trades?.page === 0 && publicProfile.trades.lookback_days === lookbackDays
+    ? publicProfile.trades.items.slice(0, 5)
+    : null;
+  const headerTradesResult = needsHeaderFallback && !firstPage
     ? await loadInsiderSection(
         { reportingCik, lookbackDays, issuer: normalizedIssuer, section: "header-trades" },
         () => getInsiderTrades(reportingCik, lookbackDays, 5, normalizedIssuer, { source: "InsiderHeaderTrades", stalePageCache: publicStalePageCache }),
         fallbackInsiderTrades(reportingCik, lookbackDays),
       )
     : null;
-  const headerTrade = headerTradesResult?.data.items.find(
+  const headerTrade = (needsHeaderFallback ? firstPage ?? headerTradesResult?.data.items : null)?.find(
     (item) => firstText(item.company_name, item.companyName, item.security_name, item.securityName) || firstText(item.role),
   );
   const roleText = firstText(summary.primary_role, headerTrade?.role) ?? "Role unavailable";
