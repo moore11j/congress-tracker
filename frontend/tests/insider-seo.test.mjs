@@ -19,7 +19,7 @@ const publicSummary = {
 };
 const trade = { symbol: "WHF", trade_type: "Purchase", filing_date: "2026-08-01", transaction_date: "2026-07-30" };
 
-function harness({ summary = publicSummary, trades = [trade], failure, auth = false, env = "production", shortTimeout = false, timers = {}, cachePair = fn => fn } = {}) {
+function harness({ summary = publicSummary, trades = [trade], failure, auth = false, env = "production", shortTimeout = false, timers = {}, cachePair = fn => fn, renderCache } = {}) {
   const calls = [];
   class ApiError extends Error { constructor(status) { super(`HTTP ${status}`); this.status = status; } }
   const api = {
@@ -37,6 +37,7 @@ function harness({ summary = publicSummary, trades = [trade], failure, auth = fa
     vm.runInNewContext(js, {
       exports, console, URL, URLSearchParams, Headers, setTimeout, clearTimeout, ...timers, process: { env: { VERCEL_ENV: env } },
       require(name) {
+        if (name === "react" && renderCache) return { ...React, cache: renderCache };
         if (name === "@/lib/api") return api;
         if (name === "next/cache") return { unstable_cache: cachePair };
         if (name === "@/lib/serverTimeout" && shortTimeout) return { withServerTimeout: async () => { throw new Error("Interactive timeout"); } };
@@ -71,6 +72,27 @@ async function html(element) {
   });
 }
 const canonical = `https://app.walnutmarkets.com/insider/${slug}`;
+
+test("one signed-in render shares public reads without forwarding account state", async () => {
+  // Model one server render. React cache keys distinguish true from false.
+  const renderCache = fn => {
+    const entries = new Map();
+    return (...args) => {
+      const key = JSON.stringify(args);
+      if (!entries.has(key)) entries.set(key, fn(...args));
+      return entries.get(key);
+    };
+  };
+  for (const sp of [{}, { issuer: "whf", recent_trades_page: "2", lookback: "180" }]) {
+    const { load, calls } = harness({ auth: true, renderCache });
+    const page = load("app/insider/[slug]/page.tsx");
+    const [meta, content] = await Promise.all([page.generateMetadata(props(sp)), page.default(props(sp))]);
+    assert.equal(calls.filter(([kind]) => kind === "summary").length, 1);
+    assert.equal(calls.filter(([kind]) => kind === "trades").length, 1);
+    assert.doesNotMatch(JSON.stringify([calls, meta]) + await html(content), /PRIVATE_SESSION_SENTINEL/);
+    assert.equal(meta.alternates.canonical, canonical);
+  }
+});
 
 test("four cold public renders fit two backend slots and each resolves identity before trades", async () => {
   const { load, api } = harness();
