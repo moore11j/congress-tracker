@@ -19,11 +19,11 @@ const publicSummary = {
 };
 const trade = { symbol: "WHF", trade_type: "Purchase", filing_date: "2026-08-01", transaction_date: "2026-07-30" };
 
-function harness({ summary = publicSummary, trades = [trade], failure, auth = false, env = "production", shortTimeout = false, timers = {} } = {}) {
+function harness({ summary = publicSummary, trades = [trade], failure, auth = false, env = "production", shortTimeout = false, timers = {}, cachePair = fn => fn } = {}) {
   const calls = [];
   class ApiError extends Error { constructor(status) { super(`HTTP ${status}`); this.status = status; } }
   const api = {
-    ApiError,
+    ApiError, PUBLIC_STALE_PAGE_REVALIDATE_SECONDS: 86400,
     getInsiderSummary: async (...args) => { calls.push(["summary", args]); if (failure) throw new ApiError(failure); return summary; },
     getInsiderTrades: async (...args) => { calls.push(["trades", args]); return { reporting_cik: cik, lookback_days: 90, total: trades.length, items: trades }; },
     getInsiderAlphaSummary: async () => undefined,
@@ -38,6 +38,7 @@ function harness({ summary = publicSummary, trades = [trade], failure, auth = fa
       exports, console, URL, URLSearchParams, Headers, setTimeout, clearTimeout, ...timers, process: { env: { VERCEL_ENV: env } },
       require(name) {
         if (name === "@/lib/api") return api;
+        if (name === "next/cache") return { unstable_cache: cachePair };
         if (name === "@/lib/serverTimeout" && shortTimeout) return { withServerTimeout: async () => { throw new Error("Interactive timeout"); } };
         if (name === "next/headers") return { headers: async () => new Headers() };
         if (name === "next/navigation") return { notFound: () => { throw new Error("NEXT_NOT_FOUND"); }, redirect: (url) => { throw new Error(`NEXT_REDIRECT:${url}`); } };
@@ -82,7 +83,7 @@ test("four cold public renders fit two backend slots and each resolves identity 
     try {
       if (active > 2) throw new api.ApiError(503);
       await new Promise(resolve => setImmediate(resolve));
-      return kind === "summary" ? { ...publicSummary, reporting_cik: id } : { reporting_cik: id, items: [trade] };
+      return kind === "summary" ? { ...publicSummary, reporting_cik: id } : { reporting_cik: id, lookback_days: 90, items: [trade] };
     } finally { active--; }
   };
   api.getInsiderSummary = id => serve("summary", id);
@@ -248,7 +249,7 @@ test("anonymous and authenticated profile HTML contain public data without sessi
     for (const [kind, args] of calls) {
       const options = args[kind === "summary" ? 3 : 4];
       assert.equal(options.authToken, undefined); assert.equal(options.headers, undefined);
-      assert.equal(options.stalePageCache, !auth);
+      assert.equal(options.stalePageCache, false, "default profile cache owns both public reads, interactive reads remain uncached");
     }
   }
   const locked = harness({ summary: { ...publicSummary, locked: true, private_context: "PRIVATE_GATED_SENTINEL" } });
@@ -274,4 +275,77 @@ test("insider sitemap filters thin, malformed and duplicate candidates and recon
   const candidate = { indexable: true, entity_type: "insider", entity_key: cik, canonical_path: "/insider/wrong-0000000001?chart=x", data_as_of: "2026-08-01", payload: { reporting_cik: cik, insider_name: "BOLDUC JOHN", recent_activity: [{ ...trade, transaction_type: "P" }] } };
   const pages = insiderSitemapPages([candidate, candidate, { ...candidate, indexable: false }, { ...candidate, payload: { ...candidate.payload, recent_activity: [null] } }, { ...candidate, payload: { ...candidate.payload, locked: true } }, { ...candidate, payload: { ...candidate.payload, recent_activity: [] } }, { ...candidate, payload: { ...candidate.payload, reporting_cik: "0000000001" } }]);
   assert.equal(pages.length, 1); assert.equal(pages[0].path, `/insider/${slug}`);
+});
+
+test("default public refresh owns both uncached reads and persists only a complete pair", async () => {
+  const stored = new Map();
+  const { api, load, calls } = harness({
+    cachePair(fn, keys, options) {
+      assert.equal(keys.length, 1);
+      assert.equal(options.revalidate, 86400);
+      return async (...args) => {
+        assert.deepEqual(args, [cik]);
+        if (!stored.has(cik)) stored.set(cik, await fn(...args));
+        return stored.get(cik);
+      };
+    },
+  });
+  const profile = load("lib/insiderSeo.ts").loadPublicInsiderProfile;
+  const read = () => profile(cik, 90, undefined, 0, true);
+  const trades = api.getInsiderTrades;
+  api.getInsiderTrades = async () => { throw new api.ApiError(503); };
+  const partial = await read();
+  assert.equal(partial.summary.reporting_cik, cik);
+  assert.equal(partial.trades, null);
+  assert.equal(stored.size, 0);
+  api.getInsiderTrades = trades;
+  const valid = await read();
+  assert.equal(stored.size, 1);
+  assert.equal(await read(), valid);
+  assert.deepEqual(calls.map(([kind, args]) => [kind, args.at(-1).stalePageCache]),
+    [["summary", false], ["summary", false], ["trades", false]]);
+  await profile(cik, 90, undefined, 0, false);
+  await profile(cik, 90, "WHF", 0, true);
+  await profile(cik, 180, undefined, 0, true);
+  await profile(cik, 90, undefined, 1, true);
+  assert.deepEqual(calls.slice(3).map(([, args]) => args.at(-1).stalePageCache),
+    [false, false, true, true, true, true, true, true]);
+});
+
+test("a stale public pair refresh waits for summary and preserves the last good pair on failure", async () => {
+  let refresh, stored;
+  const { load, api } = harness({ cachePair: fn => async (...args) => {
+    if (!stored) return stored = await fn(...args);
+    refresh = fn(...args).then(next => stored = next, () => undefined);
+    return stored;
+  } });
+  const read = () => load("lib/insiderSeo.ts").loadPublicInsiderProfile(cik, 90, undefined, 0, true);
+  const previous = await read();
+  let resolveSummary;
+  const starts = [];
+  api.getInsiderSummary = () => new Promise(resolve => { starts.push("summary"); resolveSummary = resolve; });
+  api.getInsiderTrades = async () => { starts.push("trades"); throw new api.ApiError(503); };
+  assert.equal(await read(), previous);
+  assert.deepEqual(starts, ["summary"]);
+  resolveSummary(publicSummary);
+  await refresh;
+  assert.deepEqual(starts, ["summary", "trades"]);
+  assert.equal(stored, previous);
+});
+
+test("public cache ignores incomplete and mismatched results", async () => {
+  let persisted = 0;
+  const { load, api } = harness({ cachePair: fn => async (...args) => {
+    const result = await fn(...args);
+    persisted++;
+    return result;
+  } });
+  const read = () => load("lib/insiderSeo.ts").loadPublicInsiderProfile(cik, 90, undefined, 0, true);
+  for (const override of [{ reporting_cik: "0001050048" }, { lookback_days: 30 }, { page: 1 }, { items: null }]) {
+    api.getInsiderTrades = async () => ({ reporting_cik: cik, lookback_days: 90, page: 0, items: [trade], ...override });
+    assert.equal((await read()).trades, null);
+  }
+  api.getInsiderSummary = async () => { throw new api.ApiError(404); };
+  assert.equal((await read()).status, "missing");
+  assert.equal(persisted, 0);
 });
