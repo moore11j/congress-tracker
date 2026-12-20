@@ -339,6 +339,9 @@ def test_profile_overview_prewarm_warms_public_and_entitled_summaries(monkeypatc
     class FakeSession:
         closed = False
 
+        def get_bind(self):
+            return create_engine("sqlite://")
+
         def close(self):
             self.closed = True
 
