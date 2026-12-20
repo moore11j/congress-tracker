@@ -3179,6 +3179,54 @@ def _cached_profile_overview_response(
                 inflight.set()
 
 
+def _profile_prewarm_deferred(db: Session, key: tuple[Any, ...], now: datetime) -> bool:
+    """Only scheduled builds call this, once per cache key in their own session."""
+    if db.get_bind().dialect.name != "postgresql":
+        return False
+    # The cache writer commits each key. Limit parallel scans in this
+    # transaction only, leaving requests and subsequent pool users unchanged.
+    db.execute(text("SET LOCAL max_parallel_workers_per_gather = 0"))
+    writer = db.scalar(text("""
+        SELECT EXISTS (
+            SELECT 1 FROM pg_locks
+            WHERE locktype = 'advisory' AND granted AND mode = 'ExclusiveLock'
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND classid = 0 AND objid = 84193690 AND objsubid = 1
+        )
+    """))
+    if not writer:
+        return False
+
+    # Never move dates forward or write back a stale response. Require the
+    # exact entitlement key to remain usable across the overnight schedule gap.
+    row = db.get(TickerContextBundleCache, _profile_overview_persistent_key(key))
+    if (row is None or row.symbol != "PROFILE_OVERVIEW" or row.user_segment != "shared"
+            or row.generated_at is None or row.expires_at is None):
+        return False
+    generated = row.generated_at
+    expires = row.expires_at
+    if generated.tzinfo is None:
+        generated = generated.replace(tzinfo=timezone.utc)
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if generated > now or not now + timedelta(hours=13) < expires <= generated + timedelta(days=1):
+        return False
+    payload = _profile_overview_database_cache_get(db, key, now=now)
+    if not payload:
+        return False
+    if key[0] == "profiles_summary":
+        cards = payload.get("cards")
+        if not isinstance(cards, list) or payload.get("status") != "ok":
+            return False
+        institutions = [c for c in cards if isinstance(c, dict) and c.get("kind") == "institutions"]
+        return len(institutions) == 1 and institutions[0].get("locked") is (not key[3])
+    if not isinstance(payload.get("summary"), list) or not payload["summary"]:
+        return False
+    if key[0] == "profiles_institutions_overview" and not key[3]:
+        return payload.get("status") == "pro_locked" and payload.get("locked") is True
+    return payload.get("status") == "ok" and not payload.get("locked")
+
+
 def _run_profile_overview_prewarm(*, force_refresh: bool = False) -> dict[str, object]:
     """Warm the shared Profiles dashboard payloads after startup or on a schedule."""
     activity_per_type = 5
@@ -3187,26 +3235,32 @@ def _run_profile_overview_prewarm(*, force_refresh: bool = False) -> dict[str, o
         ("profiles_summary", "all", 25, True, True, activity_per_type),
     )
     refreshed_keys: list[tuple[Any, ...]] = []
+    deferred_keys: list[tuple[Any, ...]] = []
     db = SessionLocal()
+
+    def warm(key: tuple[Any, ...], builder: Any) -> None:
+        if force_refresh and _profile_prewarm_deferred(db, key, datetime.now(timezone.utc)):
+            db.rollback()  # End the read-only check before inspecting another key.
+            deferred_keys.append(key)
+            return
+        _cached_profile_overview_response(db, key, builder, force_refresh=force_refresh)
+        refreshed_keys.append(key)
+
     try:
         # Institutions can switch filing quarters immediately after a recovery.
         # Warm it first so an unrelated overview cannot delay that visible update.
         for include_details in (False, True):
             institution_key = ("profiles_institutions_overview", None, None, include_details)
-            _cached_profile_overview_response(
-                db,
+            warm(
                 institution_key,
                 lambda include_details=include_details: build_institutions_overview(
                     db,
                     include_details=include_details,
                 ),
-                force_refresh=force_refresh,
             )
-            refreshed_keys.append(institution_key)
         for key in cache_keys:
             include_institutions = bool(key[3])
-            _cached_profile_overview_response(
-                db,
+            warm(
                 key,
                 lambda include_institutions=include_institutions: build_profiles_summary(
                     db,
@@ -3216,36 +3270,29 @@ def _run_profile_overview_prewarm(*, force_refresh: bool = False) -> dict[str, o
                     include_institutions=include_institutions,
                     include_activity=True,
                 ),
-                force_refresh=force_refresh,
             )
-            refreshed_keys.append(key)
         congress_key = ("profiles_congress_overview", "all", 365, CONGRESS_OVERVIEW_CACHE_VERSION)
-        _cached_profile_overview_response(
-            db,
+        warm(
             congress_key,
             lambda: build_congress_overview(db, chamber="all", period_days=365),
-            force_refresh=force_refresh,
         )
-        refreshed_keys.append(congress_key)
         insiders_key = ("profiles_insiders_overview", "", 365)
-        _cached_profile_overview_response(
-            db,
+        warm(
             insiders_key,
             lambda: build_insiders_overview(db, period_days=365),
-            force_refresh=force_refresh,
         )
-        refreshed_keys.append(insiders_key)
         departments_key = ("profiles_departments_overview", None, 365, DEPARTMENTS_OVERVIEW_CACHE_VERSION)
-        _cached_profile_overview_response(
-            db,
+        warm(
             departments_key,
             lambda: build_departments_overview(db, period_days=365),
-            force_refresh=force_refresh,
         )
-        refreshed_keys.append(departments_key)
     finally:
         db.close()
-    return {"status": "ok", "force_refresh": force_refresh, "cache_entries_refreshed": len(refreshed_keys), "cache_keys": [str(key[0]) for key in refreshed_keys]}
+    return {
+        "status": "deferred" if deferred_keys else "ok", "force_refresh": force_refresh,
+        "cache_entries_refreshed": len(refreshed_keys), "cache_keys": [str(key[0]) for key in refreshed_keys],
+        "cache_entries_deferred": len(deferred_keys), "deferred_keys": [str(key[0]) for key in deferred_keys],
+    }
 
 
 def _request_route_family(path: str, header_family: str | None = None) -> str:

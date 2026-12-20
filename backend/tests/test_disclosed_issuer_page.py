@@ -112,3 +112,63 @@ def test_wrong_accession_in_official_url_is_rejected_even_when_both_urls_match(d
     db.add(row)
     db.commit()
     assert disclosed_issuer_page(db, "TEST", NOW) is None
+
+
+def other_filing(i=1, **updates):
+    values = dict(is_market_trade=False, transaction_code="J", owner_name="private name", shares=123987)
+    row = filing(i, **(values | updates))
+    row.trade_type = None
+    return row
+
+
+def test_historical_issuer_only_on_explicit_snapshot_without_visible_trades(db, monkeypatch):
+    from app import main
+    from app.services import seo_snapshots
+    from app.services.event_activity_filters import insider_visibility_clause
+
+    monkeypatch.setattr(seo_snapshots, "_now", lambda: NOW)
+    db.add_all(other_filing(i) for i in range(1, 13))
+    db.commit()
+    assert get_seo_snapshot(db, "ticker", "TEST") is None
+    assert db.query(Event).filter(insider_visibility_clause()).count() == 0
+    queries = []
+    event.listen(db.get_bind(), "before_cursor_execute", lambda c, cur, stmt, *rest: queries.append(stmt))
+    page = main._dated_public_research(db, "TEST")
+    assert len([q for q in queries if "FROM events" in q]) == 1
+    assert page["data_as_of"] == (NOW - timedelta(days=1)).isoformat()
+    assert set(page["payload"]) == {"company_name", "symbol", "sections"}
+    section, = page["payload"]["sections"]
+    assert "Issuer identified" in section["heading"]
+    assert all(s in section["body"] for s in ("Example Ltd", "2026-12-15", ACC, "historical"))
+    assert all(s not in str(page) for s in ("private name", "123987", "insider transaction", "hidden"))
+    assert db.query(SeoEntitySnapshot).count() == 0
+
+
+@pytest.mark.parametrize("change", [
+    dict(issuer_cik="555"), dict(issuer_name="Other"), dict(is_market_trade=True),
+    dict(is_market_trade=0), dict(is_market_trade=None), dict(transaction_code="P"),
+    dict(transaction_code=None), dict(normalized_hash="f"*64), dict(sec_verification={}),
+    dict(ticker_normalized="NEW"), dict(filing_date="2025-01-01"),
+])
+def test_conflicting_or_incomplete_issuer_evidence_rejected(db, change):
+    db.add_all([other_filing(), other_filing(2, **change)])
+    db.commit()
+    assert disclosed_issuer_page(db, "TEST", NOW) is None
+
+
+def test_issuer_only_cannot_replace_visible_trade_or_rescue_invalid_proof(db):
+    market = filing()
+    db.add_all([market, other_filing(2)])
+    db.commit()
+    assert "insider transaction" in str(disclosed_issuer_page(db, "TEST", NOW))
+    market.source_filing_id = "f"*64
+    db.commit()
+    assert disclosed_issuer_page(db, "TEST", NOW) is None
+
+
+def test_unrecognized_trade_type_cannot_supply_identity(db):
+    row = other_filing()
+    row.trade_type = "grant"
+    db.add(row)
+    db.commit()
+    assert disclosed_issuer_page(db, "TEST", NOW) is None
