@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.db import SessionLocal
 from app.models import DataEnrichmentJob, Event, PageViewEvent, Security, Watchlist, WatchlistItem
 from app.request_priority import reset_request_context, set_request_context
+from app.services.provider_usage import enrichment_usage_scope
 from app.utils.symbols import normalize_symbol
 
 logger = logging.getLogger(__name__)
@@ -999,7 +1000,8 @@ def process_data_enrichment_jobs(
                     }
                 )
                 try:
-                    _process_one(db, job)
+                    with enrichment_usage_scope():
+                        _process_one(db, job)
                 finally:
                     reset_request_context(token)
             except Exception as exc:
