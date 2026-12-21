@@ -7,6 +7,9 @@ import os
 import threading
 import time
 from collections import Counter, deque
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -215,11 +218,47 @@ def _source_context(route: str) -> str:
     return "page_load"
 
 
+_ENRICHMENT_USAGE: ContextVar[list[dict[str, Any]] | None] = ContextVar("enrichment_usage", default=None)
+
+
+@contextmanager
+def enrichment_usage_scope() -> Iterator[None]:
+    """Drain one job's nested usage records after its inner sessions close."""
+    if _ENRICHMENT_USAGE.get() is not None:
+        yield
+        return
+    pending: list[dict[str, Any]] = []
+    token = _ENRICHMENT_USAGE.set(pending)
+    try:
+        yield
+    finally:
+        _ENRICHMENT_USAGE.reset(token)
+        # Keep telemetry independent of the job's commit or rollback.
+        for item in pending:
+            _write_usage_event(item, deferred=True)
+
+
 def _persist_event(event: dict[str, Any]) -> None:
     if not _env_bool("FMP_PERSIST_USAGE_EVENTS", True):
         return
     if _skip_hot_route_usage_persistence(event):
         return
+    pending = _ENRICHMENT_USAGE.get()
+    if pending is not None:
+        from sqlalchemy.pool import QueuePool
+
+        from app.db import engine
+
+        # The queue and the nested refresh can already own both connections.
+        # Waiting here would prevent the refresh from returning its connection.
+        pool = engine.pool
+        if isinstance(pool, QueuePool) and pool.checkedout() >= pool.size() > 0:
+            pending.append(event.copy())
+            return
+    _write_usage_event(event)
+
+
+def _write_usage_event(event: dict[str, Any], *, deferred: bool = False) -> None:
     global _PERSIST_FAILURE_LOGGED
     try:
         from app.db import SessionLocal
@@ -242,6 +281,8 @@ def _persist_event(event: dict[str, Any]) -> None:
                 throttled=kind == "throttle",
                 error=str(event.get("reason") or "") or None,
             )
+            if deferred:
+                row.created_at = datetime.fromisoformat(event["ts"])
             db.add(row)
             db.commit()
         finally:
