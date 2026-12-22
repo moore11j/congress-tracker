@@ -138,7 +138,7 @@ def rehearse_new_13f(db, document, *, publish_since: date, identifier_documents=
     return {**result, 'status': 'rehearsed' if result['status'] == 'projected' else result['status'], 'production_writes': 0}
 
 
-def _project_new_13f(db, document, *, publish_since: date, identifier_documents=(), comparison_documents=(), prepared_evidence=None, reference_documents=(), published_events=None):
+def _project_new_13f(db, document, *, publish_since: date, identifier_documents=(), comparison_documents=(), prepared_evidence=None, reference_documents=(), published_events=None, copy_check=None):
     if db.new or db.dirty or db.deleted:
         raise ValueError('Rehearsal session has unrelated pending changes')
     raw, discovery = document['raw'], document['metadata']
@@ -305,7 +305,8 @@ def _project_new_13f(db, document, *, publish_since: date, identifier_documents=
                 'sources': [{'accession': filing.accession_number, 'kind': 'ORIGINAL',
                     'filing_date': metadata['filing_date'], 'urls': sorted({r['sourceUrl'] for r in rows})}]}
             filing.raw_metadata_json = dumps(meta)
-            result = activity.upsert_positions_for_filing(db, filing=filing, rows=mapped, reconciled_snapshot=True)
+            result = activity.upsert_positions_for_filing(db, filing=filing, rows=mapped, reconciled_snapshot=True,
+                **({"copy_check": copy_check} if copy_check is not None else {}))
             if result['skipped_positions']:
                 raise ValueError('Canonical adapter skipped validated SEC positions')
             db.flush()

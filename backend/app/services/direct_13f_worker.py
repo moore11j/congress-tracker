@@ -39,7 +39,7 @@ def _state_hash(db, filing, holder_event_ids=()):
 
 
 @contextmanager
-def _publication_transaction(db, verify_prepared):
+def _publication_transaction(db, verify_prepared, queue_item=None):
     """Fence the commit with the same full cohort check under all source locks."""
     with writer_transaction(db, 'sec_13f', 'sec_edgar') as control:
         postgres = verify_prepared is not None and db.get_bind().dialect.name == 'postgresql'
@@ -50,17 +50,26 @@ def _publication_transaction(db, verify_prepared):
             db.execute(text("SET LOCAL lock_timeout='500ms'"))
         if verify_prepared is not None:
             verify_prepared()
+        if queue_item is not None:
+            if not postgres:
+                raise ValueError("Queue requires verified PostgreSQL preparation")
+            queue_item.claim(db, control)
         yield control
+        if queue_item is not None:
+            db.flush()
+            queue_item.complete(db)
         if postgres:
             # Projection and its receipt are still private to this transaction.
             # A concurrent change to any peer invalidates both before commit.
             db.flush()
             db.execute(text('LOCK TABLE direct_feed_documents, direct_feed_revisions, prepared_13f_parses IN SHARE MODE NOWAIT'))
             verify_prepared()
+            if queue_item is not None:
+                queue_item.check("before_commit")
 
 
 def publish_13f_document(db, document_id, *, identifier_documents, comparison_documents, prepared_evidence=None, reference_documents=(),
-                         verify_prepared=None):
+                         verify_prepared=None, queue_item=None):
     """Atomic projection and receipt; evidence must be explicit and bounded.
 
     Whole-filing parser/identity/peer-value holds remain. Complete originals may
@@ -85,7 +94,9 @@ def publish_13f_document(db, document_id, *, identifier_documents, comparison_do
             if peer.get('feed') != 'sec_13f':
                 raise ValueError('Wrong comparison evidence feed')
             _source_url(peer['metadata'])
-    with _publication_transaction(db, verify_prepared) as control:
+    if queue_item is not None and document_id != queue_item.document_id:
+        raise ValueError("Publication queue target mismatch")
+    with _publication_transaction(db, verify_prepared, queue_item) as control:
         staged = db.scalar(select(DirectFeedDocument).where(DirectFeedDocument.id == document_id).with_for_update())
         if staged is None or staged.feed != 'sec_13f':
             raise ValueError('No staged institutional document')
@@ -128,7 +139,8 @@ def publish_13f_document(db, document_id, *, identifier_documents, comparison_do
         events = []
         result = _project_new_13f(db, {'feed': 'sec_13f', 'metadata': metadata,
             'raw': revision.source_bytes, 'content_hash': staged.content_hash}, publish_since=control.publish_since,
-            identifier_documents=identifier_documents, comparison_documents=comparison_documents, prepared_evidence=prepared_evidence, reference_documents=reference_documents, published_events=events)
+            identifier_documents=identifier_documents, comparison_documents=comparison_documents, prepared_evidence=prepared_evidence, reference_documents=reference_documents, published_events=events,
+            **({"copy_check": queue_item.check} if queue_item is not None else {}))
         result.pop('production_writes', None)  # This entry point can write its selected database.
         if result['status'] == 'held':
             return held(result.get('reason', 'Source requires reconciliation'), result)

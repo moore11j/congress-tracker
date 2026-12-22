@@ -551,6 +551,7 @@ def upsert_positions_for_filing(
     filing: InstitutionalFiling,
     rows: list[dict[str, Any]],
     reconciled_snapshot: bool = False,
+    copy_check=None,
 ) -> dict[str, int]:
     if not reconciled_snapshot and getattr(filing, "_sec_snapshot", None):
         from app.services.institutional_sec_snapshot import install_snapshot, snapshot_digest
@@ -593,6 +594,13 @@ def upsert_positions_for_filing(
             select(InstitutionalPosition).where(InstitutionalPosition.filing_id == filing.id)
         ).scalars().all()
     }
+
+    if copy_check is not None and payloads_by_key:
+        if not reconciled_snapshot or existing_by_key or skipped:
+            raise ValueError("Bulk publication requires an empty, reconciled filing")
+        from app.services.direct_13f_copy import copy_positions
+        copy_positions(db, filing, list(payloads_by_key.values()), copy_check)
+        return {"inserted_positions": len(payloads_by_key), "updated_positions": 0, "skipped_positions": 0}
 
     for payload in payloads_by_key.values():
         existing = existing_by_key.get(_position_payload_identity_key(payload))
