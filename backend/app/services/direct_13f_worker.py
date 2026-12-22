@@ -1,4 +1,5 @@
 """Guarded, source-bound institutional publication; never sends email."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -37,6 +38,27 @@ def _state_hash(db, filing, holder_event_ids=()):
     return hashlib.sha256(dumps(state).encode()).hexdigest()
 
 
+@contextmanager
+def _publication_transaction(db, verify_prepared):
+    """Fence the commit with the same full cohort check under all source locks."""
+    with writer_transaction(db, 'sec_13f', 'sec_edgar') as control:
+        postgres = verify_prepared is not None and db.get_bind().dialect.name == 'postgresql'
+        if postgres:
+            # The second verification must get a new snapshot after acquiring locks.
+            if db.scalar(text('SHOW transaction_isolation')) != 'read committed':
+                raise ValueError('Fresh read-committed publication snapshot required')
+            db.execute(text("SET LOCAL lock_timeout='500ms'"))
+        if verify_prepared is not None:
+            verify_prepared()
+        yield control
+        if postgres:
+            # Projection and its receipt are still private to this transaction.
+            # A concurrent change to any peer invalidates both before commit.
+            db.flush()
+            db.execute(text('LOCK TABLE direct_feed_documents, direct_feed_revisions, prepared_13f_parses IN SHARE MODE NOWAIT'))
+            verify_prepared()
+
+
 def publish_13f_document(db, document_id, *, identifier_documents, comparison_documents, prepared_evidence=None, reference_documents=(),
                          verify_prepared=None):
     """Atomic projection and receipt; evidence must be explicit and bounded.
@@ -63,14 +85,7 @@ def publish_13f_document(db, document_id, *, identifier_documents, comparison_do
             if peer.get('feed') != 'sec_13f':
                 raise ValueError('Wrong comparison evidence feed')
             _source_url(peer['metadata'])
-    with writer_transaction(db, 'sec_13f', 'sec_edgar') as control:
-        if verify_prepared is not None:
-            if db.bind.dialect.name == 'postgresql':
-                # Pin source membership and revision versions through this
-                # filing's atomic write. Default legacy preparation is unchanged.
-                db.execute(text("SET LOCAL lock_timeout='500ms'"))
-                db.execute(text('LOCK TABLE direct_feed_documents, direct_feed_revisions, prepared_13f_parses IN SHARE MODE'))
-            verify_prepared()
+    with _publication_transaction(db, verify_prepared) as control:
         staged = db.scalar(select(DirectFeedDocument).where(DirectFeedDocument.id == document_id).with_for_update())
         if staged is None or staged.feed != 'sec_13f':
             raise ValueError('No staged institutional document')
