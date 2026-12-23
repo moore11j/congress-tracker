@@ -15,4 +15,4 @@ RUN pip install --disable-pip-version-check --no-cache-dir pytest httpx && pip c
 COPY tests ./tests
 COPY isolated13f/test_runner.py ./tests/test_runner.py
 COPY crontab ./crontab
-CMD ["python","-m","pytest","-q","tests/test_runner.py","tests/test_direct_13f_queue.py","tests/test_direct_13f_preparation_postgres.py","tests/test_direct_13f_worker.py","tests/test_direct_13f_batch.py","--tb=short","-p","no:cacheprovider"]
+CMD ["python","-m","pytest","-q","tests/test_runner.py","tests/test_direct_13f_queue.py","tests/test_direct_13f_change_guard.py","tests/test_direct_13f_preparation_postgres.py","tests/test_direct_13f_worker.py","tests/test_direct_13f_batch.py","--tb=short","-p","no:cacheprovider"]

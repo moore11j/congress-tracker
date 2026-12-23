@@ -158,7 +158,7 @@ def _resume(db, plan, identifiers, references, check):
     return [Item(plan, i, t, generation, boundary, check) for i, t in enumerate(targets) if i >= done], done
 
 
-def resume(db, *, plan, identifier_documents, check, limit, use_staged_references=True, after_commit=None):
+def resume(db, *, plan, identifier_documents, check, limit, use_staged_references=True, after_commit=None, change_guard=False):
     """Drain up to limit first visits. Any failure propagates. Never retry a write here."""
     _require(db.get_bind().dialect.name == "postgresql" and not db.in_transaction(), "Dedicated PostgreSQL session required")
     _require(type(limit) is int and 1 <= limit <= 5000, "Invalid run limit")
@@ -182,6 +182,11 @@ def resume(db, *, plan, identifier_documents, check, limit, use_staged_reference
         try:
             guard = prepared["peer_guard"]
             _require(guard is not None, "Missing complete peer verification")
+            def check_inventory(*, locked=False):
+                verify(db, guard)
+            if change_guard:
+                from app.services.direct_13f_change_guard import PageGuard
+                check_inventory = PageGuard(db, guard)
             for item in items[:len(ids)]:
                 doc = item.document_id
                 period = prepared["target_periods"][doc] if prepared["summary"]["comparison_periods"] is not None else None
@@ -190,7 +195,7 @@ def resume(db, *, plan, identifier_documents, check, limit, use_staged_reference
                 result = publish_13f_document(db, doc, identifier_documents=identifier_documents,
                     comparison_documents=prepared["groups"][period], prepared_evidence=prepared["evidence"][period],
                     reference_documents=[r for r in prepared["references"] if (r["query"]["cusip"], r["query"]["date"]) in scope],
-                    verify_prepared=lambda: verify(db, guard), queue_item=item)
+                    verify_prepared=check_inventory, queue_item=item)
                 processed += 1
                 counts[result["status"]] += 1
                 if after_commit is not None:

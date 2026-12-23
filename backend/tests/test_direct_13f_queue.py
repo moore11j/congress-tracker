@@ -96,7 +96,36 @@ def test_load(pg, monkeypatch):
     size = int(os.getenv("QUEUE_TEST_SIZE", "20"))
     assert size in (20, 5000)
     begin = time.monotonic()
+    mode = os.environ.get("QUEUE_TEST_GUARD", "full")
+    assert mode in ("full", "changes")
+    if mode == "changes":
+        from app.services.direct_13f_change_guard import provision
+        with pg.begin() as conn:
+            provision(conn)
     plan = setup_queue(pg, size)
+    from sqlalchemy import event
+    probes = Counter()
+
+    @event.listens_for(pg, "before_cursor_execute")
+    def record_check(conn, cursor, statement, parameters, context, many):
+        if "AS documents" in statement and "string_agg" in statement:
+            probes["full"] += 1
+        if "s.last_value" in statement:
+            probes["tokens"] += 1
+
+    def measure_cpu():
+        # Disposable Linux cgroup v2 only. Never enable on a shared database.
+        if os.getenv("QUEUE_TEST_CGROUP") != "1":
+            return None
+        with pg.connect() as conn:
+            assert conn.scalar(text("select current_database()")) == "institutional_preparation_test"
+            raw = conn.scalar(text("select pg_read_file('/sys/fs/cgroup/cpu.stat')"))
+            return int(dict(line.split() for line in raw.splitlines())["usage_usec"]) / 1e6
+
+    before_cpu = measure_cpu()
+    def visit(*args, **kw):
+        return drain(pg, plan, *args, change_guard=mode == "changes", **kw)
+
     start = time.monotonic()
     print("prepared", size, round(start-begin, 3), flush=True)
     stages = Counter()
@@ -104,7 +133,7 @@ def test_load(pg, monkeypatch):
         stages[stage] += 1
         return stage != "after_copy" or stages[stage] != 1
     with pytest.raises(RuntimeError, match="permit"):
-        drain(pg, plan, permit)
+        visit(permit)
     with Session(pg) as db:
         assert count_rows(db, Receipt) == count_rows(db, InstitutionalFiling) == 0
         assert count_rows(db, InstitutionalPosition) == 2
@@ -122,7 +151,7 @@ def test_load(pg, monkeypatch):
         # Each failed transaction has unwound and closed its session first.
         for _ in range(10):
             try:
-                return drain(pg, plan, permit, after_commit=committed)
+                return visit(permit, after_commit=committed)
             except OperationalError as exc:
                 if getattr(exc.orig, "sqlstate", None) != "55P03":
                     raise
@@ -139,7 +168,8 @@ def test_load(pg, monkeypatch):
     assert result["processed"] == size-result["previous"] and result["remaining"] == 0
     assert observed == list(range(1, size+1))
     elapsed = time.monotonic()-start
-    assert drain(pg, plan) == dict(processed=0, previous=size, remaining=0, counts={})
+    after_cpu = measure_cpu()
+    assert visit() == dict(processed=0, previous=size, remaining=0, counts={})
     with Session(pg) as db:
         assert count_rows(db, Receipt) == size
         assert count_rows(db, Event) == count_rows(db, EmailDelivery) == 0
@@ -149,7 +179,13 @@ def test_load(pg, monkeypatch):
         assert positions == sum(json.loads(report).get("inserted_positions", 0)
                                 for report in db.scalars(select(Receipt.report_json).execution_options(yield_per=32)))
         assert positions > size and counts.get("published", 0) and counts.get("waiting", 0) and counts.get("held", 0)
-    report = dict(synthetic=True, total=size, counts=counts, positions=positions, seconds=elapsed,
+        decisions = db.execute(select(Receipt.document_id, Receipt.status, Receipt.source_hash)
+                               .order_by(Receipt.document_id)).all()
+        digest = hashlib.sha256(json.dumps([list(row) for row in decisions]).encode()).hexdigest()
+    assert bool(probes["tokens"]) == (mode == "changes")
+    report = dict(decisions_sha256=digest, probes=dict(probes), guard=mode,
+                  postgres_cpu_seconds=None if before_cpu is None else after_cpu-before_cpu,
+                  synthetic=True, total=size, counts=counts, positions=positions, seconds=elapsed,
                   setup_seconds=start-begin, per_hour=size*3600/elapsed, resumed_at=cutoff, stages=dict(stages),
                   replay_writes=0, events=0, emails=0, rollback_verified=True, lock_stops=lock_stops)
     print(report, flush=True)

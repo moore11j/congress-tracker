@@ -63,8 +63,10 @@ def _publication_transaction(db, verify_prepared, queue_item=None):
             # A concurrent change to any peer invalidates both before commit.
             db.flush()
             db.execute(text('LOCK TABLE direct_feed_documents, direct_feed_revisions, prepared_13f_parses IN SHARE MODE NOWAIT'))
-            verify_prepared()
-            if queue_item is not None:
+            if queue_item is None:
+                verify_prepared()
+            else:
+                verify_prepared(locked=True)
                 queue_item.check("before_commit")
 
 

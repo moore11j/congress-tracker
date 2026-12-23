@@ -32,7 +32,14 @@ def load(monkeypatch, ids):
     return runpy.run_path("/app/worker.py")
 
 
-def test_resume_runner(pg, monkeypatch):
+@pytest.mark.parametrize("change_guard", [False, True])
+def test_resume_runner(pg, monkeypatch, change_guard):
+    monkeypatch.delenv("WALNUT_13F_CHANGE_GUARD", raising=False)
+    if change_guard:
+        from app.services.direct_13f_change_guard import provision
+        with pg.begin() as conn:
+            provision(conn)
+        monkeypatch.setenv("WALNUT_13F_CHANGE_GUARD", "1")
     setup_queue(pg, 3)
     with Session(pg) as db:
         db.execute(delete(queue.slots))

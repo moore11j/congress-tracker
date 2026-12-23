@@ -419,7 +419,8 @@ def drain(db, identifiers, limit):
             segment=remaining[:next((i for i,x in enumerate(remaining) if x in known), len(remaining))]
             db.rollback()
             plan=enqueue(db, ids=segment, identifier_documents=identifiers, check=check)
-        result=resume(db,plan=plan,identifier_documents=identifiers,check=check,limit=len(segment))
+        result=resume(db,plan=plan,identifier_documents=identifiers,check=check,limit=len(segment),
+                      change_guard=os.environ.get("WALNUT_13F_CHANGE_GUARD") == "1")
         if result['processed']!=len(segment):
             raise ValueError('Incomplete queue segment')
         partial |= bool(set(result['counts']) & {'waiting','held'})
