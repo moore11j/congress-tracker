@@ -53,9 +53,9 @@
         "status": "passed",
         "published_at": "2026-02-25",
         "source_sha256": "79a91c14a8f340b32552a6a1078074bde63ceeea7dea726ac4607bc8e4c7265f",
-        "text_sha256": "904d5a59d2c05f0d4eac7259df2b4b742cad9659fb2dbe0d377b84f4d095dde2",
-        "complete_output_sha256": "79b101b91a59f65ed81c066a1363298ddc719fbaa71bf64140598e7d4499903b",
-        "chars": 72759
+        "text_sha256": "4b9a43eb2554419ccb04a31e34729ad40f2b6f70dadb3846c88a09481908f5e4",
+        "complete_output_sha256": "3d02d4a605661f9be77d8cd39dfe29e02779b14949ae12e9170132abca52de5c",
+        "chars": 72751
       }
     },
     "nvda-2026-q3.pdf": {
@@ -68,9 +68,9 @@
         "status": "passed",
         "published_at": "2025-11-19",
         "source_sha256": "4933728a5e4de598cfc7229f3b2e2f09b33ee0d018d587da9073434fb6f97666",
-        "text_sha256": "50a94d55f26fe6b27d093bc36dada69ea33966c833807b2ce173c9de941ce37d",
-        "complete_output_sha256": "fddda3a0697463d4c478591549a9cd6197dff13496815bdaa3b86f6fe04dc06a",
-        "chars": 67979
+        "text_sha256": "b7a1b907dc962f007c0a4b1d3e94c8c98583390fa0b87c6791bfd77c01691140",
+        "complete_output_sha256": "42f41490ca4d47e3e87ea2fb8afcc2262fcca0bfc93f4e35d3e48c3add25067a",
+        "chars": 67970
       }
     },
     "nvda-2026-q2.pdf": {
@@ -83,9 +83,9 @@
         "status": "passed",
         "published_at": "2025-08-27",
         "source_sha256": "2db59fe168a6194f55516d873935c7bd22f5b00bca4370c1c9e35135dd8ce67d",
-        "text_sha256": "d247f5fcc339ddda1d8a01021242704ea5da7f7efb0388d5612201dfe0238cf8",
-        "complete_output_sha256": "5769304e8648a36742d9f7c2e19e172c0a5ac449906959af6eb785808031e828",
-        "chars": 59247
+        "text_sha256": "962686f77328d7ac02eccb28d8369d1f0df4c6a10207b5e5d59d27c302fd5dee",
+        "complete_output_sha256": "3321b29490a7c3cbc220ae5a5e3ffcf616d02b35b1e6542e4934544ada50d2fd",
+        "chars": 59236
       }
     },
     "nvda-2026-q1.pdf": {
@@ -98,9 +98,9 @@
         "status": "passed",
         "published_at": "2025-05-28",
         "source_sha256": "22cb530f2e7b3ee72c4fa6bd369ffc6dc687b263eef121b4305d5762a48c0c21",
-        "text_sha256": "91e3c5be441dc4a1365e7b0bf0882e1d87eda8ea91d88ef0c4203bd48d415077",
-        "complete_output_sha256": "2fdf1984621abd0751a7fcddfc9010ded72207585e2db849ebcdf70d37a96c12",
-        "chars": 60644
+        "text_sha256": "1bf6ca91edd0529f6ed25b53ac8fa9611eb4d9aa8e3cc9e9b8ecdba74d2f985a",
+        "complete_output_sha256": "470bc8953127beaa8a53c583a0ba35cc1b769c4ef13c10ada886f4bcc48a0dd5",
+        "chars": 60633
       }
     },
     "transcript-q3.pdf": {
@@ -152,6 +152,6 @@
   },
   "parser_refresh": {
     "version": "pypdf 7.4.2",
-    "reason": "Verified only spacing changed in the 2027 Q1 and Q2 transcripts. Original PDFs, issuer metadata, non-space text and quality fields are identical. Exact text and complete output checks retained."
+    "reason": "Verified only spacing changed in FY2026 Q1 through FY2027 Q2 transcripts. Original PDFs, issuer metadata, non-space text and quality fields are identical. Exact text and complete output checks retained."
   }
 }
