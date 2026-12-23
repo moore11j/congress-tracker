@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
 
 from app.db import SessionLocal
+from app.models import SeoEntitySnapshot
 from app.services.seo_snapshots import list_seo_snapshot_batch_candidates, refresh_seo_snapshot
 
 logger = logging.getLogger(__name__)
@@ -25,14 +30,38 @@ def _requested_entity_types(entity_type: str) -> tuple[str, ...]:
     return ENTITY_TYPES if entity_type == "all" else (entity_type,)
 
 
+def _expansion_paused(now: datetime | None = None) -> bool:
+    raw = os.getenv("SEO_SNAPSHOT_PAUSE_START_UTC", "").strip()
+    if not raw:
+        return False
+    start = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if start.tzinfo is None or start.utcoffset() != timedelta(0):
+        raise ValueError("SEO_SNAPSHOT_PAUSE_START_UTC requires a UTC timestamp")
+    current = now if now is not None else datetime.now(timezone.utc)
+    return start <= current < start + timedelta(days=30)
+
+
 def _selected_entity_keys(db, args: argparse.Namespace, entity_type: str) -> list[str]:
     if args.batch:
-        return list_seo_snapshot_batch_candidates(
+        # An explicit maintenance hold limits automated SEO expansion only.
+        # An include-existing batch can otherwise select new profiles as well.
+        hold = _expansion_paused()
+        if hold and not args.include_existing:
+            return []
+        candidates = list_seo_snapshot_batch_candidates(
             db,
             entity_type,
             limit=args.limit,
             include_existing=args.include_existing,
         )
+        if not hold or not candidates:
+            return candidates
+        published = set(db.scalars(select(SeoEntitySnapshot.entity_key).where(
+            SeoEntitySnapshot.entity_type == entity_type,
+            SeoEntitySnapshot.entity_key.in_(candidates),
+            SeoEntitySnapshot.indexable.is_(True),
+        )))
+        return [key for key in candidates if key in published]
     if args.entity_type == "all":
         raise ValueError("--entity-type all requires --batch")
     return list(args.entity_key)

@@ -54,7 +54,7 @@ jobs:
           python - <<'PY'
           from pathlib import Path
 
-          audited_packages = ("fastapi", "starlette", "pypdf")
+          audited_packages = ("fastapi", "starlette", "pypdf", "pillow")
           for line_number, line in enumerate(Path("backend/requirements.txt").read_text().splitlines(), 1):
               if any(package in line.lower() for package in audited_packages):
                   print(line_number, line)
@@ -68,6 +68,32 @@ jobs:
 
       - name: Audit backend requirements
         run: python -m pip_audit -r backend/requirements.txt
+
+      # PyPI may skip a signed upstream build until its release is published.
+      # Keep the full audit above and independently check its provenance and OSV.
+      - name: Verify patched Pillow source and query OSV for the installed version
+        run: |
+          python -m pip check
+          python - <<'PY'
+          import json
+          from importlib.metadata import distribution
+          from pathlib import Path
+          pillow = distribution("pillow")
+          source = json.loads(pillow.read_text("direct_url.json"))
+          assert source["url"] == "https://codeload.github.com/python-pillow/Pillow/tar.gz/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08"
+          assert source["archive_info"]["hashes"]["sha256"] == "df52016021bf423b62e56a09d5feb303d3ff429c320df4b2dbe7dff6bff25e05"
+          assert pillow.version == "13.1.0.dev0"
+          Path("pillow-audit.txt").write_text(f"Pillow=={pillow.version}\n")
+          PY
+          python -m pip_audit --strict --no-deps --disable-pip -s osv -r pillow-audit.txt
+
+      - name: Check snapshot pause, PDFs and image processing
+        working-directory: backend
+        env:
+          DATABASE_URL: sqlite://
+        run: |
+          python -m pip install pytest httpx
+          python -m pytest -q tests/test_seo_snapshot_pause.py tests/test_public_activity_preview.py tests/test_seo_snapshot_member_slugs.py tests/test_issuer_pdf.py tests/test_issuer_pdf_text_cache.py tests/test_house_ptr_pdf.py tests/test_growth_cinematic_style.py
 
   secret-scan:
     name: Secret scan

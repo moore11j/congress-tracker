@@ -1,10 +1,19 @@
-FROM python:3.12-slim
+FROM python:3.12-slim-trixie AS wheels
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential libjpeg62-turbo-dev zlib1g-dev libfreetype-dev libwebp-dev \
+    libtiff-dev liblcms2-dev libopenjp2-7-dev libraqm-dev libavif-dev
+COPY requirements.txt .
+RUN python -m pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
+
+FROM python:3.12-slim-trixie
 
 WORKDIR /app
 ENV PYTHONPATH=/app
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl poppler-utils tesseract-ocr tzdata util-linux \
+       libjpeg62-turbo libfreetype6 libwebp7 libwebpdemux2 libwebpmux3 libtiff6 \
+       liblcms2-2 libopenjp2-7 libraqm0 libavif16 \
     && rm -rf /var/lib/apt/lists/*
 
 ARG SUPERCRONIC_VERSION=v0.2.34
@@ -25,13 +34,15 @@ RUN set -eux; \
 
 # Install dependencies
 COPY requirements.txt .
-RUN python -m pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
+    python -m pip install --no-cache-dir --no-index /wheels/*.whl && python -m pip check
 
 # Opt-in browser runtime for the existing cron process. API-only builds stay small.
 ARG INSTALL_GROWTH_VIDEO_WORKER=false
 COPY requirements-video.txt .
 RUN if [ "$INSTALL_GROWTH_VIDEO_WORKER" = "true" ]; then \
-      python -m pip install --no-cache-dir -r requirements-video.txt && \
+      sed '/^-r requirements.txt$/d' requirements-video.txt > /tmp/video-only.txt && \
+      python -m pip install --no-cache-dir -r /tmp/video-only.txt && python -m pip check && \
       python -m playwright install --with-deps chromium; \
     fi
 

@@ -24,6 +24,8 @@ processes = ["app"]
   release_command = "python -m app.jobs.migrate_direct_feed_schema"
 
 [env]
+  # Thirty Pacific overnight cycles, Dec 24 through Jan 22 inclusive.
+  SEO_SNAPSHOT_PAUSE_START_UTC = "2026-12-23T20:00:00Z"
 
   # Dedicated research-credit fulfillment; public purchases remain disabled.
   WALNUT_CREDITS_LIVE_ENABLED = "1"
