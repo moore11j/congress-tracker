@@ -38,6 +38,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
+      - uses: ./.github/actions/pillow-build
       - run: python -m pip install -r backend/requirements.txt pytest
       - working-directory: backend
         run: python -m pytest tests/test_public_ticker_snapshot.py tests/test_public_ticker_render_cache.py tests/test_ticker_context_canonical_projection.py tests/test_native_cash_flow_display.py tests/test_response_memory_cache.py tests/test_api_memory_inventory.py tests/test_api_memory_reclaim.py tests/test_public_get_response_cache.py tests/test_ticker_chart_bundle.py tests/test_outcome_ledger.py -q --disable-warnings --junitxml=public-ticker-results.xml
