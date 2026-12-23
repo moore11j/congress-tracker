@@ -46,11 +46,14 @@ def _mapping_dates():
         .group_by(InstitutionalPosition.cusip, InstitutionalPosition.normalized_symbol))
 
 
-def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=None):
+def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=None, source_holds=None):
     periods = _periods(now.date())
     if type(source_scan_before_id) is not int or source_scan_before_id <= 0:
         source_scan_before_id = None
     attempts, attempt_times, recent_attempts = reference_attempts(attempted_at, now)
+    # A cached no-match in both markets or an unsupported security
+    # cannot benefit from another daily retry. Preserve the staged evidence.
+    held_keys = set(source_holds or {})
     already_prepared = set()
     if universe is None:
         # Completed identities must not permanently occupy the bounded queue.
@@ -99,7 +102,7 @@ def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=N
                 candidates={symbol for symbol,first in mappings.get(cusip,[]) if first<=filed}
                 if mapped_symbol(cusip,candidates,year,quarter) is not None:continue
                 key=cusip+':'+period
-                if key in already_prepared:continue
+                if key in already_prepared or key in held_keys:continue
                 if key not in weights and len(weights)>=MAX_SCOPES:truncated=True;continue
                 weights[key]=weights.get(key,0)+1
         # Bound collection separately for both quarters before applying the
@@ -118,16 +121,20 @@ def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=N
         next_before_id = universe.get('source_scan_next_before_id')
         examined = universe.get('source_scan_documents', 0)
     prepared=set()
-    for row in db.scalars(select(DirectFeedDocument).where(DirectFeedDocument.feed.in_([FEED, OTC_FEED]),
-            DirectFeedDocument.source_key.in_(list(weights))) if weights else select(DirectFeedDocument).where(False)):
+    # Only load compact identity metadata. Never hydrate the whole document
+    # for every key in a cached plan each minute.
+    query = select(DirectFeedDocument.source_key, DirectFeedDocument.parsed_json).where(
+        DirectFeedDocument.feed.in_([FEED, OTC_FEED]), DirectFeedDocument.status == 'parsed',
+        DirectFeedDocument.source_key.in_(list(weights)))
+    for source_key, raw in db.execute(query):
         try:
-            if row.status=='parsed' and json.loads(row.parsed_json)['identity']['status']=='verified':
-                prepared.add(row.source_key)
+            if json.loads(raw)['identity']['status']=='verified':
+                prepared.add(source_key)
         except (ValueError,TypeError,KeyError):held+=1
     candidates=[]
     for key,weight in weights.items():
         if key in prepared:continue
-        if key in recent_attempts:continue
+        if key in recent_attempts or key in held_keys:continue
         cusip,period=key.split(':')
         candidates.append({'key':key,'cusip':cusip,'report_period':period,'filing_count':weight})
     # Untried scopes precede expired failures. Once all have been attempted,
@@ -147,7 +154,7 @@ def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=N
             # Old quarters and completed scopes no longer need retry history.
             'attempted_at':{key:stamp for key,stamp in attempts.items() if key not in prepared and key not in already_prepared},
             'universe':{'version':PLAN_VERSION,'weights':weights,'universe_truncated':truncated,'held_documents':held,'periods':sorted(periods),
-                        'source_scan_next_before_id':next_before_id,
+                        'source_holds':len(held_keys), 'source_scan_next_before_id':next_before_id,
                         'source_scan_documents':min(examined, MAX_DOCUMENTS)}}
 
 
@@ -170,8 +177,18 @@ def _run_locked():
         compatible_plan=(cached_universe and cached_universe.get('version')==PLAN_VERSION
                          and cached_universe.get('periods')==sorted(_periods(now.date())))
         cursor=cached_universe.get('source_scan_next_before_id') if compatible_plan else None
+        holds = {}
+        # Bound retained failures to the same comparison quarters and to a
+        # week. A first stock miss still gets its ordinary OTC attempt.
+        for key, stamp in state.get('source_holds', {}).items():
+            try:
+                if (key.split(':')[-1] in _periods(now.date())
+                        and now < datetime.fromisoformat(stamp) <= now + timedelta(days=7)):
+                    holds[key] = stamp
+            except (TypeError, ValueError):
+                continue
         plan=plan_scopes(db,now,state.get('attempted_at',{}),cached_universe if fresh_plan else None,
-                         source_scan_before_id=cursor)
+                         source_scan_before_id=cursor, source_holds=holds)
         planned_at=planned_at if fresh_plan else now.isoformat()
         if row is None:
             row=InsightsSnapshot(kind=KEY,source=FEED,fetched_at=now,payload_json='{}');db.add(row)
@@ -192,6 +209,9 @@ def _run_locked():
             with SessionLocal() as db:
                 staged=stage_reference(db,document);db.commit()
             result={**scope,**staged}
+            if (staged.get('identity_reason') == 'unsupported_reference_security'
+                    or (market == 'otc' and staged.get('identity_reason') == 'no_reference_match')):
+                holds[scope['key']] = (now + timedelta(days=7)).isoformat()
             attempts[scope['key']]=now.isoformat()
         except MassiveStocksError as exc:
             reason=str(exc)
@@ -201,7 +221,8 @@ def _run_locked():
             results.append({**scope,'status':'held','reason':type(exc).__name__})
             attempts[scope['key']]=now.isoformat();continue
         results.append(result)
-    receipt={'observed_at':now.isoformat(),'status':'partial' if plan['universe_truncated'] or plan['held_documents']
+    receipt={'observed_at':now.isoformat(),'source_holds':len(holds),
+        'status':'partial' if holds or plan['universe_truncated'] or plan['held_documents']
         or any(r.get('identity_status')!='verified' for r in results) else 'ok',
         **{key:value for key,value in plan.items() if key not in {'scopes','universe'}},'results':results,
         'planned_scopes':len(plan['scopes']),'completed_scopes':len(results),
@@ -210,7 +231,8 @@ def _run_locked():
         row=db.get(InsightsSnapshot,KEY,with_for_update=True)
         state=json.loads(row.payload_json)
         row.payload_json=json.dumps({'last_started_at':now.isoformat(),'cooldown_until':cooldown,
-            'universe':plan['universe'],'universe_prepared_at':planned_at,'attempted_at':attempts,'runs':[*state.get('runs',[])[-19:],receipt]},sort_keys=True)
+            'universe':plan['universe'],'universe_prepared_at':planned_at,'attempted_at':attempts,'source_holds':holds,
+            'runs':[*state.get('runs',[])[-19:],receipt]},sort_keys=True)
         row.fetched_at=_now();db.commit()
     return receipt
 

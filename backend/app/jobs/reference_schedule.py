@@ -61,7 +61,7 @@ def exhausted_plan(state, now):
         return None
     if universe['held_documents'] < 0:
         return None
-    return {'status': 'partial' if universe['universe_truncated'] or universe['held_documents'] else 'ok',
+    return {'status': 'partial' if universe['universe_truncated'] or universe['held_documents'] or universe.get('source_holds') else 'ok',
         'reason': 'cached_plan_has_no_due_scopes', 'preflight': True,
         'planned_scopes': 0, 'completed_scopes': 0, 'pending_scopes': 0,
         'universe_size': len(weights), 'universe_truncated': universe['universe_truncated'],

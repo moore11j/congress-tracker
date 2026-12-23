@@ -24,7 +24,8 @@ import uuid
 
 PORTFOLIO_COMMAND = 'cd /app && python -m app.ingest_run --job portfolio-simulation-refresh'
 OUTCOME_COMMAND = 'cd /app && python -m app.ingest_run --job outcome-ledger-hydrator'
-CHECKPOINT_COMMANDS = {PORTFOLIO_COMMAND: 'portfolio_refresh_v1', OUTCOME_COMMAND: 'outcome_hydration_v1'}
+CONTRACTS_COMMAND = 'cd /app && python -m app.ingest_run --job government-contracts-daily'
+CHECKPOINT_COMMANDS = {CONTRACTS_COMMAND: 'contracts_daily_v1', PORTFOLIO_COMMAND: 'portfolio_refresh_v1', OUTCOME_COMMAND: 'outcome_hydration_v1'}
 
 
 DELIVERY_COMMANDS = (
@@ -160,7 +161,7 @@ RELEASE_PROTECTED_COMMANDS = {
     MANUAL_JOBS['maintenance-institutional-publication-v1']['command'],
     MANUAL_JOBS['maintenance-institutional-holder-indexes-v1']['command'],
     'cd /app && python -m app.jobs.warm_prepared_fundamentals --limit 100',
-    PORTFOLIO_COMMAND, OUTCOME_COMMAND, 'cd /app && python -m app.ingest_run --job all',
+    CONTRACTS_COMMAND, PORTFOLIO_COMMAND, OUTCOME_COMMAND, 'cd /app && python -m app.ingest_run --job all',
     'cd /app && python -m app.jobs.capture_direct_13f_evidence',
     'cd /app && python -m app.jobs.capture_institutional_peers',
 }
@@ -188,6 +189,9 @@ def reserve_release(db, owner, manifest, *, seconds=600, now=None):
             capture_only = all(manifest.get(row['key'], {}).get('command') in {
                 'cd /app && python -m app.jobs.capture_direct_13f_evidence',
                 'cd /app && python -m app.jobs.capture_institutional_peers'} for row in busy)
+            if any(manifest.get(row['key'], {}).get('command') == CONTRACTS_COMMAND for row in busy):
+                db.commit()
+                return {'status': 'blocked', 'reason': 'contract_cycle_unfinished'}
             outcome_only = all(manifest.get(row['key'], {}).get('command') == OUTCOME_COMMAND
                                or row['kind'] == 'outcome_hydration_v1' for row in busy)
             db.commit()
@@ -232,6 +236,9 @@ def claim(db, lane, manifest, now=None):
             'SELECT key,cycle_id FROM jobs WHERE continuation_at IS NOT NULL')
             if manifest.get(row['key'], {}).get('command') == PORTFOLIO_COMMAND]
         portfolio_owner = min(portfolio_owners, key=lambda row: (row['cycle_id'] or '', row['key']))['key'] if portfolio_owners else None
+        contracts_pending = db.execute(
+            "SELECT 1 FROM jobs WHERE key='external-ingest-government-contracts-daily' "
+            "AND continuation_at IS NOT NULL").fetchone()
         rows = db.execute('''SELECT * FROM jobs WHERE lane=? AND started_at IS NULL
             AND ((continuation_at IS NOT NULL AND continuation_at<=?)
                  OR (continuation_at IS NULL AND pending_at IS NOT NULL))
@@ -241,6 +248,10 @@ def claim(db, lane, manifest, now=None):
                 db.execute('UPDATE jobs SET pending_at=NULL,continuation_at=NULL WHERE key=?', (row['key'],))
                 continue
             command = manifest[row['key']].get('command')
+            if contracts_pending and command in {
+                    'cd /app && python -m app.ingest_run --job government-contracts-weekly',
+                    'cd /app && python -m app.ingest_run --job all'}:
+                continue
             if release_reserved and command in RELEASE_PROTECTED_COMMANDS:
                 continue
             if (portfolio_owner and portfolio_owner != row['key'] and command in {

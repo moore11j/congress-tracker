@@ -227,6 +227,33 @@ def test_fresh_watched_caches_do_not_displace_pending_demand(factory, monkeypatc
         assert seen[10:] == watches[:10]
     else:
         assert seen[:13] == requests
-        assert seen[13:] == watches[:7]
-    assert len(set(seen)) == 20
+        assert seen == requests
+        assert result['cached_results'] == 7
+        assert [r['scope'] for r in result['results'][13:]] == watches[:7]
+    assert len({r['scope'] for r in result['results']}) == 20
     assert result['canonical_writes'] == result['emails'] == 0
+
+
+@pytest.mark.parametrize("oversize", [True, False])
+def test_invalid_filing_or_oversize_cools_down_without_publishing(factory, monkeypatch, oversize):
+    from app.services.sec_inline_financials import InlineFactsError
+    from datetime import datetime, timedelta, timezone
+    calls = []
+    def reject(symbol):
+        calls.append(symbol)
+        if oversize:
+            raise DirectSourceError("Source exceeds size limit: https://www.sec.gov/test")
+        raise InlineFactsError("invalid_nil_boolean")
+    monkeypatch.setattr(sec_financial_statements, 'prepared', reject)
+    assert job.run()['status'] == 'partial'
+    second = job.run()
+    assert second['status'] == 'partial' and second['deferred_source_holds'] == 1
+    assert second['completed_scopes'] == 0 and calls == ['ABC']
+    with factory() as db:
+        assert db.get(InsightsSnapshot, 'sec-financials:ABC:v1') is None
+        row = db.get(InsightsSnapshot, job.KEY)
+        state = json.loads(row.payload_json)
+        state['source_holds']['ABC'] = (datetime.now(timezone.utc)-timedelta(minutes=1)).isoformat()
+        row.payload_json = json.dumps(state)
+        db.commit()
+    assert job.run()['completed_scopes'] == 1 and calls == ['ABC', 'ABC']
