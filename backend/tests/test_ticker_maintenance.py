@@ -84,3 +84,37 @@ def test_read_only_budget_and_no_retry(monkeypatch):
     monkeypatch.setattr(job, "time", Mock(monotonic=Mock(side_effect=[0, 21])))
     assert job._maintain_tickers(db, 2, False) == (["A", "B"], 0)
     assert work.call_count == 2
+
+
+def test_sparse_event_lookup_is_bounded_and_parameterized():
+    from app.services.seo_snapshots import _ticker_event_evidence
+
+    db = Mock()
+    db.get_bind.return_value.dialect.name = "postgresql"
+    _ticker_event_evidence(db, "BRK.B")
+    statement, params = db.execute.call_args.args
+    assert "CROSS JOIN LATERAL" in str(statement)
+    assert str(statement).count("LIMIT 12") == 2
+    assert len(set(params["spellings"])) == 16
+    assert {"BRK.B", "brk.b", "BrK.b"} <= set(params["spellings"])
+    _ticker_event_evidence(db, "ABCDEFG")
+    statement, params = db.execute.call_args.args
+    assert "upper(symbol) = :symbol" in str(statement) and params == {"symbol": "ABCDEFG"}
+
+
+def test_mixed_case_ties_and_missing_history():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.models import Event
+    from app.services.seo_snapshots import _ticker_event_evidence
+
+    engine = create_engine("sqlite://")
+    Event.__table__.create(engine)
+    with Session(engine) as db:
+        for index in range(16):
+            db.add(Event(symbol="Ab" if index % 2 else "AB", event_type=str(index),
+                         ts=NOW, source="test", payload_json="{}"))
+        db.commit()
+        rows = _ticker_event_evidence(db, "AB")
+        assert [row.event_type for row in rows] == [str(i) for i in range(15, 3, -1)]
+        assert not _ticker_event_evidence(db, "UNKNOWN")
