@@ -1,0 +1,36 @@
+name: Isolated 13F worker
+on:
+  push:
+    branches: [codex/walnut-13f-queue-dec22]
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash backend/isolated13f/contracts.sh
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - name: Audit the complete hashed worker environment
+        run: |
+          docker run --rm -v "$PWD/backend/isolated13f:/worker:ro" \
+            python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14 \
+            sh -ec 'pip install --disable-pip-version-check -q pip-audit && python -m pip_audit --strict --require-hashes --disable-pip -r /worker/requirements.txt'
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITLEAKS_CONFIG: ${{ github.workspace }}/.gitleaks.toml
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
