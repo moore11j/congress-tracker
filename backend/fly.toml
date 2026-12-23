@@ -25,6 +25,7 @@ processes = ["app"]
 
 [env]
   # Thirty Pacific overnight cycles, Dec 24 through Jan 22 inclusive.
+  SEO_TICKER_MAINTENANCE_LIMIT = "125"
   SEO_SNAPSHOT_PAUSE_START_UTC = "2026-12-23T20:00:00Z"
 
   # Dedicated research-credit fulfillment; public purchases remain disabled.
@@ -96,6 +97,7 @@ processes = ["app"]
   PRIORITY_TICKER_PREWARM_SYMBOL_LIMIT = "25"
   PRIORITY_TICKER_PREWARM_PER_USER_LIMIT = "5"
   PROFILE_OVERVIEW_PREWARM_ENABLED = "true"
+  PROFILE_OVERVIEW_STAGGER_HOURLY = "1"
   PROFILE_OVERVIEW_PREWARM_MAX_SECONDS = "900"
   PRIORITY_TICKER_PREWARM_POPULAR_LIMIT = "0"
   OUTCOME_LEDGER_HYDRATOR_ENABLED = "true"

@@ -4,9 +4,10 @@ import hashlib
 import json
 import re
 from datetime import date, datetime, timezone
+from itertools import product
 from typing import Any, Literal
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, text
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -364,6 +365,44 @@ def _upsert_snapshot(
     return seo_snapshot_row_payload(row)
 
 
+def _ticker_event_evidence(db: Session, symbol: str):
+    """Read only the two fields used in ticker snapshots.
+
+    The global timestamp index can walk the whole event history for sparse
+    symbols. Use the existing (symbol, ts) index for each ASCII case spelling.
+    The global top twelve must be in the union of the per-spelling top twelve.
+    Bound spelling expansion for longer identifiers.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        return db.execute(
+            select(Event.event_type, Event.ts)
+            .where(func.upper(Event.symbol) == symbol)
+            .order_by(desc(Event.ts), desc(Event.id))
+            .limit(12)
+        ).all()
+    if sum(ch.isalpha() for ch in symbol) > 6:
+        return db.execute(text("""
+            SELECT event_type, ts FROM (
+                WITH matches AS MATERIALIZED (
+                    SELECT event_type, ts, id FROM events WHERE upper(symbol) = :symbol
+                )
+                SELECT event_type, ts FROM matches ORDER BY ts DESC, id DESC LIMIT 12
+            ) AS latest
+        """), {"symbol": symbol}).all()
+    forms = [(ch, ch.lower()) if ch.isalpha() else (ch,) for ch in symbol]
+    spellings = ["".join(chars) for chars in product(*forms)]
+    return db.execute(text("""
+        SELECT e.event_type, e.ts
+        FROM unnest(CAST(:spellings AS text[])) AS names(symbol)
+        CROSS JOIN LATERAL (
+            SELECT event_type, ts, id FROM events
+            WHERE symbol = names.symbol
+            ORDER BY ts DESC, id DESC LIMIT 12
+        ) e
+        ORDER BY e.ts DESC, e.id DESC LIMIT 12
+    """), {"spellings": spellings}).all()
+
+
 def refresh_ticker_seo_snapshot(db: Session, symbol: str) -> dict[str, Any]:
     normalized = _normalize_symbol(symbol)
     if not normalized:
@@ -376,12 +415,7 @@ def refresh_ticker_seo_snapshot(db: Session, symbol: str) -> dict[str, Any]:
         .order_by(desc(PriceCache.date))
         .limit(1)
     ).scalar_one_or_none()
-    recent_events = db.execute(
-        select(Event)
-        .where(func.upper(func.coalesce(Event.symbol, "")) == normalized)
-        .order_by(desc(Event.ts))
-        .limit(12)
-    ).scalars().all()
+    recent_events = _ticker_event_evidence(db, normalized)
 
     congress_count = sum(1 for event in recent_events if event.event_type == "congress_trade")
     insider_count = sum(1 for event in recent_events if event.event_type == "insider_trade")
