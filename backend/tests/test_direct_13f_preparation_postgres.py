@@ -676,3 +676,50 @@ def test_commit_guard_rejects_stale_snapshot(pg):
     with pytest.raises(ValueError, match='read-committed'):
         _publish_fixture(pg.execution_options(isolation_level='REPEATABLE READ'))
     assert _visible_counts(pg) == before
+
+
+def test_large_legacy_exclusion(pg, capsys):
+    """Regression for the 781-CUSIP timeout. Synthetic rows only, in temporary tables."""
+    from datetime import date
+    from time import perf_counter
+    from app.services.direct_13f_publication import _legacy_identity_query
+    with pg.begin() as conn:
+        conn.exec_driver_sql("CREATE TEMP TABLE institutional_filings (id integer PRIMARY KEY, raw_metadata_json text)")
+        conn.exec_driver_sql("""CREATE TEMP TABLE institutional_positions
+            (filing_id integer, cusip text, normalized_symbol text, filing_date date)""")
+        conn.exec_driver_sql("""INSERT INTO institutional_filings
+            SELECT i, CASE WHEN i<=839 THEN '{"reference_evidence": []}'
+                           WHEN i=840 THEN '{"note":"reference_evidence"}'
+                           WHEN i=841 THEN NULL ELSE '{"reference_evidence_extra": []}' END
+            FROM generate_series(1,3426) AS i""")
+        conn.execute(text("""INSERT INTO institutional_positions
+            SELECT 1+i%3426, lpad((i%781)::text,9,'0'), 'S'||(i%1741), date '2026-07-23'
+            FROM generate_series(1,203063) AS i"""))
+        conn.exec_driver_sql("""INSERT INTO institutional_positions VALUES
+            (NULL,'000000001','NULL_ID','2026-07-23'), (5000,'000000001','ORPHAN','2026-07-22'),
+            (840,'000000001','EXCLUDED','2026-07-23'), (841,'000000001','NULL_META','2026-07-23'),
+            (842,'000000001','EXTRA','2026-07-23'), (842,'000000001','EXTRA','2026-07-23'),
+            (842,'000000001',NULL,'2026-07-23'), (841,'000000001','FUTURE','2026-07-24'),
+            (842,'000000999','OUTSIDE','2026-07-23')""")
+        conn.exec_driver_sql("ANALYZE institutional_positions")
+        conn.exec_driver_sql("ANALYZE institutional_filings")
+        keys = [str(i).zfill(9) for i in range(781)]
+        day = date(2026, 7, 23)
+        expected = set(conn.execute(text("""SELECT DISTINCT p.cusip,p.normalized_symbol
+            FROM institutional_positions p LEFT JOIN institutional_filings f ON p.filing_id=f.id
+            WHERE (f.id IS NULL OR f.raw_metadata_json IS NULL OR
+                   f.raw_metadata_json NOT LIKE '%"reference_evidence"%')
+              AND p.cusip=ANY(:keys) AND p.normalized_symbol IS NOT NULL AND p.filing_date<=:day"""),
+            dict(keys=keys, day=day)))
+        query = _legacy_identity_query(keys, day)
+        compiled = query.compile(dialect=conn.dialect, compile_kwargs={'literal_binds': True})
+        plan = conn.exec_driver_sql('EXPLAIN (FORMAT JSON) '+str(compiled)).scalar_one()
+        assert 'hashed' in json.dumps(plan).lower()
+        start = perf_counter()
+        found = list(conn.execute(query))
+        elapsed = perf_counter()-start
+        assert len(found) == len(expected) and set(found) == expected
+        assert {s for _,s in found if not s.startswith('S')} == {'NULL_ID','NULL_META','ORPHAN','EXTRA'}
+        assert not list(conn.execute(_legacy_identity_query([], day)))
+        with capsys.disabled():
+            print(f'PG17 lookup, 203063 rows plus boundary cases, {len(found)} pairs in {elapsed:.3f}s')

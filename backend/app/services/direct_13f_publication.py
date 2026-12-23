@@ -4,7 +4,7 @@ from decimal import Decimal
 import hashlib
 import json
 
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 
 from app.models import (Event, InstitutionalActivityEvent, InstitutionalFiling,
                         InstitutionalPosition, InstitutionalPositionChange)
@@ -28,7 +28,10 @@ def _legacy_identity_query(cusips, filed_by):
         .where(InstitutionalFiling.raw_metadata_json.like('%"reference_evidence"%'))
         .cte('reference_derived_filings').prefix_with('MATERIALIZED', dialect='postgresql'))
     return (select(InstitutionalPosition.cusip, InstitutionalPosition.normalized_symbol)
-        .where(~select(excluded.c.id).where(excluded.c.id == InstitutionalPosition.filing_id).exists(),
+        # The exclusion key is a non-null primary key. Keep null and orphan
+        # positions and let PostgreSQL hash the uncorrelated list once.
+        .where(or_(InstitutionalPosition.filing_id.is_(None),
+                  InstitutionalPosition.filing_id.not_in(select(excluded.c.id))),
             InstitutionalPosition.cusip.in_(cusips), InstitutionalPosition.normalized_symbol.is_not(None),
             InstitutionalPosition.filing_date <= filed_by).distinct())
 
