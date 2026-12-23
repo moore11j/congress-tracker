@@ -3194,7 +3194,14 @@ def _profile_prewarm_deferred(db: Session, key: tuple[Any, ...], now: datetime) 
               AND classid = 0 AND objid = 84193690 AND objsubid = 1
         )
     """))
-    if not writer:
+    # The :08 and :38 runs previously rebuilt both hour-long families
+    # together, even halfway through their freshness window. Split them
+    # across those existing slots. Only skip a valid, recent, exact key.
+    stagger = os.getenv("PROFILE_OVERVIEW_STAGGER_HOURLY") == "1" and (
+        (key[0] == "profiles_summary" and now.minute < 30)
+        or (key[0] == "profiles_institutions_overview" and now.minute >= 30)
+    )
+    if not writer and not stagger:
         return False
 
     # Never move dates forward or write back a stale response. Require the
@@ -3211,6 +3218,15 @@ def _profile_prewarm_deferred(db: Session, key: tuple[Any, ...], now: datetime) 
         expires = expires.replace(tzinfo=timezone.utc)
     if generated > now or not now + timedelta(hours=13) < expires <= generated + timedelta(days=1):
         return False
+    if not writer:
+        stale_after = row.stale_after
+        if stale_after is None:
+            return False
+        if stale_after.tzinfo is None:
+            stale_after = stale_after.replace(tzinfo=timezone.utc)
+        if (now - generated > timedelta(minutes=40) or stale_after <= now
+                or now - generated >= timedelta(seconds=_profile_overview_cache_ttl(key))):
+            return False
     payload = _profile_overview_database_cache_get(db, key, now=now)
     if not payload:
         return False

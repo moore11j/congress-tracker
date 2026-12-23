@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import time
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
@@ -67,6 +68,38 @@ def _selected_entity_keys(db, args: argparse.Namespace, entity_type: str) -> lis
     return list(args.entity_key)
 
 
+def _maintenance_limit(db, args, entity_type):
+    if not (args.batch and args.include_existing and entity_type == "ticker"):
+        return 0
+    configured = int(os.getenv("SEO_TICKER_MAINTENANCE_LIMIT", "0"))
+    if configured == 0 or db.get_bind().dialect.name != "postgresql":
+        return 0
+    if not 1 <= configured <= 125 or args.limit < 1:
+        raise ValueError("invalid ticker maintenance limit")
+    return min(configured, args.limit)
+
+
+def _maintain_tickers(db, limit, dry_run):
+    from app.services.ticker_maintenance import refresh_existing, select_existing
+
+    started = time.monotonic()
+    candidates = select_existing(db, limit)
+    db.rollback()  # Release the selector transaction before rendering.
+    keys = [key for key, _ in candidates]
+    count = 0
+    if not dry_run:
+        for key, generated in candidates:
+            if time.monotonic() - started >= 20:
+                logger.warning("ticker_maintenance_time_budget reached refreshed=%s", count)
+                break
+            if refresh_existing(db, key, generated):
+                db.commit()
+                count += 1
+            else:
+                db.rollback()
+    return keys, count
+
+
 def main() -> int:
     args = _parse_args()
     refreshed = 0
@@ -76,6 +109,17 @@ def main() -> int:
         raise SystemExit("--entity-key is required unless --batch is set")
     with SessionLocal() as db:
         for entity_type in _requested_entity_types(args.entity_type):
+            maintenance = _maintenance_limit(db, args, entity_type)
+            if maintenance:
+                try:
+                    keys, count = _maintain_tickers(db, maintenance, args.dry_run)
+                    selected[entity_type] = keys
+                    refreshed += count
+                except Exception:
+                    db.rollback()
+                    logger.exception("ticker_maintenance_stopped")
+                    return 1
+                continue
             entity_keys = _selected_entity_keys(db, args, entity_type)
             selected[entity_type] = entity_keys
             if args.dry_run:
