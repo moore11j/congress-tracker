@@ -323,3 +323,33 @@ def test_institutional_schedule_is_bounded_serialized_and_does_not_enable_public
     import tomllib
     config=tomllib.loads((SCRIPTS.parent/'fly.toml').read_text())
     assert config['env']['DIRECT_13F_PUBLICATION_ENABLED']=='false'
+
+
+def test_daily_contract_slice_yields_data_lane_but_keeps_one_request(tmp_path):
+    from app.ingest.government_contracts import ContractsCheckpoint
+    manifest = jobs.MANUAL_JOBS
+    path = tmp_path/'queue'
+    name = 'government-contracts-daily'
+    with jobs.database(path) as db:
+        jobs.dispatch_ingest(db, name, '123-1', manifest, now=1)
+        first = jobs.claim(db, 'data', manifest, now=2)
+        cp = ContractsCheckpoint({'WALNUT_JOB_QUEUE':str(path),'WALNUT_JOB_TOKEN':first['token'],
+            'WALNUT_JOB_CYCLE':first['cycle_id'], 'WALNUT_JOB_KEY':first['key']})
+        assert cp.read() is None
+        assert not jobs.continue_checkpointed_job(db, first, manifest[first['key']], 75, now=3)
+        cp.save({'cycle_id':cp.cycle,'kind':cp.kind,'continuation':True,'deadline':200})
+        jobs.dispatch_ingest(db, 'government-contracts-weekly', '124-1', manifest, now=4)
+        jobs.dispatch_ingest(db, 'recent-congress', '125-1', manifest, now=5)
+        assert jobs.continue_checkpointed_job(db, first, manifest[first['key']], 75, now=6)
+        assert jobs.reserve_release(db, '135-1', manifest, now=6)['reason'] == 'contract_cycle_unfinished'
+        assert jobs.wait_external_request(db, '123-1', wait_seconds=0)['status'] == 'pending'
+        other = jobs.claim(db, 'data', manifest, now=7)
+        assert other['key'] == 'external-ingest-recent-congress'
+        jobs.finish(db, other, 0, now=8)
+        second = jobs.claim(db, 'data', manifest, now=9)
+        assert second['cycle_id'] == first['cycle_id'] and second['token'] != first['token']
+        with pytest.raises(RuntimeError):
+            cp.read()
+        jobs.finish(db, second, 0, now=10)
+        assert jobs.wait_external_request(db, '123-1', wait_seconds=0)['status'] == 'succeeded'
+        assert jobs.claim(db, 'data', manifest, now=11)['key'].endswith('contracts-weekly')

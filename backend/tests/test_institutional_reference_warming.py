@@ -440,3 +440,25 @@ def test_mapping_dates_keeps_orphans_null_metadata_aliases_and_earliest_dates():
         assert sorted(db.execute(job._mapping_dates()).all()) == [
             ('a', 'AA', date(2026, 2, 4)), ('a', 'BB', date(2026, 4, 1)),
             ('b', 'CC', date(2026, 5, 1)), ('c', 'DD', date(2026, 6, 1)), ('z', 'ZZ', None)]
+
+
+def test_double_market_miss_preserves_evidence_and_delays_next_retry(setup, monkeypatch):
+    factory, clock, calls = setup
+    seed(factory, cusips=('000361105',))
+    def no_match(self, path, params):
+        calls.append(params['market'])
+        return {'status':'OK','results':[]}
+    monkeypatch.setattr(job.MassiveStocksClient, 'get', no_match)
+    assert job.run()['source_holds'] == 0
+    clock[0] += timedelta(days=1, minutes=1)
+    assert job.run()['source_holds'] == 1
+    assert calls == ['stocks', 'otc']
+    clock[0] += timedelta(days=2)
+    receipt = job.run()
+    assert receipt['status'] == 'partial' and receipt['completed_scopes'] == 0
+    assert receipt['source_holds'] == 1 and len(calls) == 2
+    clock[0] += timedelta(days=6)
+    assert job.run()['completed_scopes'] == 1 and len(calls) == 3
+    with factory() as db:
+        assert db.scalar(select(func.count()).select_from(Event)) == 0
+        assert db.scalar(select(func.count()).select_from(DirectFeedRevision)) == 2

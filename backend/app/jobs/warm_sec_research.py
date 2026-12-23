@@ -17,6 +17,27 @@ from app.utils.symbols import normalize_symbol
 KEY = 'sec-research:warming:v1'
 
 
+def _panel_result(symbol, payload):
+    return {'scope': symbol, 'status': payload['status'],
+            'annual_periods': len(payload.get('annual', [])),
+            'quarterly_periods': len(payload.get('quarterly', [])),
+            'source': payload.get('source'), 'updated_at': payload.get('updatedAt'),
+            'reason': payload.get('reason')}
+
+
+def _active_holds(state, symbols, now):
+    # Keep source protection in this job only. Do not replace customer panels
+    # or make an invalid filing look fresh.
+    holds = {}
+    for symbol, stamp in state.get('source_holds', {}).items():
+        try:
+            if symbol in symbols and now < datetime.fromisoformat(stamp) <= now + timedelta(hours=24):
+                holds[symbol] = stamp
+        except (TypeError, ValueError):
+            continue
+    return holds
+
+
 def _run_locked():
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
@@ -46,14 +67,16 @@ def _run_locked():
         requested = list(dict.fromkeys(s for raw in requested_rows[:1000] if (s := normalize_symbol(raw))))
         cache_scopes = sorted(set(symbols) | set(requested))
         cache_symbols = {f'sec-financials:{s}:v1': s for s in cache_scopes}
-        fresh = set()
+        fresh = {}
         if cache_symbols:
             # Keep only freshness decisions, not every full financial payload.
             for cached in db.scalars(select(InsightsSnapshot).where(
                     InsightsSnapshot.kind.in_(cache_symbols)).execution_options(yield_per=100)):
                 symbol = cache_symbols[cached.kind]
-                if sec_financial_statements.cached_row_payload(cached, symbol, now=now) is not None:
-                    fresh.add(symbol)
+                payload = sec_financial_statements.cached_row_payload(cached, symbol, now=now)
+                if payload is not None:
+                    fresh[symbol] = _panel_result(symbol, payload)
+        holds = _active_holds(state, set(cache_scopes) - fresh.keys(), now)
         missing = [s for s in requested if s not in fresh]
         retained = set(symbols) | set(requested)
         attempts = {key: value for key, value in state.get('attempted_at', {}).items() if key in retained}
@@ -62,12 +85,12 @@ def _run_locked():
         # rotating watched/default scopes, then fill unused slots with demand.
         request_order = {s: i for i, s in enumerate(requested)}
         missing.sort(key=lambda s: (attempts.get(s, ''), request_order[s]))
-        selected = missing[:10]
+        selected = [s for s in missing if s not in holds][:10]
         # Preserve due watched/default work, then use unused source-work slots
         # for demand. Fresh watched caches cannot displace pending requests.
-        selected.extend(s for s in sorted(symbols, key=order) if s not in selected and s not in fresh)
-        selected.extend(s for s in missing if s not in selected)
-        selected.extend(s for s in sorted(symbols, key=order) if s not in selected)
+        selected.extend(s for s in sorted(symbols, key=order) if s not in selected and s not in fresh and s not in holds)
+        selected.extend(s for s in missing if s not in selected and s not in holds)
+        selected.extend(s for s in sorted(symbols, key=order) if s not in selected and s in fresh)
         symbols = selected
         token = uuid.uuid4().hex
         if row is None:
@@ -80,12 +103,14 @@ def _run_locked():
     results = []
     for symbol in symbols[:20]:
         try:
-            payload = sec_financial_statements.prepared(symbol)
-            result = {'scope': symbol, 'status': payload['status'],
-                'annual_periods': len(payload.get('annual', [])),
-                'quarterly_periods': len(payload.get('quarterly', [])),
-                'source': payload.get('source'), 'updated_at': payload.get('updatedAt')}
+            # Reuse the validated result from the bulk read. Never re-fetch
+            # each fresh row in its own transaction just to report it.
+            result = fresh.get(symbol) or _panel_result(symbol, sec_financial_statements.prepared(symbol))
         except Exception as exc:
+            from app.services.sec_inline_financials import InlineFactsError
+            if isinstance(exc, InlineFactsError) or (
+                    isinstance(exc, DirectSourceError) and str(exc).startswith('Source exceeds size limit:')):
+                holds[symbol] = (now + timedelta(hours=24)).isoformat()
             result = {'scope': symbol, 'status': 'unavailable', 'reason': type(exc).__name__}
             if isinstance(exc, DirectSourceError):
                 # This transport accepts only fixed public SEC hosts; no credentials.
@@ -94,8 +119,10 @@ def _run_locked():
         attempts[symbol] = now.isoformat()
         if str(result.get('reason', '')).startswith(('Source transport failed', 'Source cooldown', 'Source HTTP 403:', 'Source HTTP 429:')):
             break
-    receipt = {'status': 'partial' if len(watched)>1000 or len(requested_rows)>1000 or any(r['status'] not in {'ok','partial'} for r in results) else 'ok',
+    receipt = {'status': 'partial' if holds or len(watched)>1000 or len(requested_rows)>1000 or any(r['status'] not in {'ok','partial'} for r in results) else 'ok',
         'observed_at': now.isoformat(), 'universe_size': len(symbols), 'universe_truncated': len(watched)>1000 or len(requested_rows)>1000,
+        'deferred_source_holds': len(holds),
+        'cached_results': sum(r['scope'] in fresh for r in results),
         'requested_scopes': len(requested), 'requested_cache_misses': len(missing),
         'planned_scopes': min(20, len(symbols)), 'completed_scopes': len(results), 'results': results,
         'financial_selection': os.getenv('FINANCIAL_STATEMENTS_PROVIDER', 'fmp'),
@@ -105,7 +132,7 @@ def _run_locked():
         current = json.loads(row.payload_json) if row else {}
         if (current.get('lease') or {}).get('token') != token:
             return {**receipt, 'status': 'partial', 'reason': 'warming_lease_lost'}
-        row.payload_json = json.dumps({'attempted_at': attempts, 'runs': [*current.get('runs', [])[-19:], receipt]}, sort_keys=True)
+        row.payload_json = json.dumps({'attempted_at': attempts, 'source_holds': holds, 'runs': [*current.get('runs', [])[-19:], receipt]}, sort_keys=True)
         row.fetched_at = now
         db.commit()
     return receipt

@@ -87,6 +87,7 @@ def test_usaspending_response_normalization_maps_expected_fields():
 
 
 def test_upsert_dedupes_same_award_id(monkeypatch):
+    monkeypatch.setattr("app.ingest.government_contracts.fetch_award_transaction_history", lambda *a, **k: [])
     engine = _engine()
     testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr("app.ingest.government_contracts.SessionLocal", testing_session)
@@ -220,7 +221,7 @@ def test_feed_government_contract_events_source_from_actions_not_parent_awards(m
     )
 
     with Session(engine) as db:
-        page = list_events(db=db, event_type="government_contract", limit=10, enrich_prices=False)
+        page = list_events(db=db, event_type="government_contract", limit=10, enrich_prices=False, payload_mode="full")
 
     assert len(page.items) == 1
     item = page.items[0]
@@ -280,7 +281,7 @@ def test_projector_inserts_events_from_actions_and_is_idempotent():
         db.commit()
         second = project_government_contract_actions_to_events(db)
         db.commit()
-        page = list_events(db=db, mode="government_contracts", limit=10, enrich_prices=False)
+        page = list_events(db=db, mode="government_contracts", limit=10, enrich_prices=False, payload_mode="full")
         alias_page = list_events(db=db, event_type="gov_contract", limit=10, enrich_prices=False)
         events = db.execute(select(Event).where(Event.event_type == "government_contract")).scalars().all()
 
@@ -560,7 +561,8 @@ def test_government_contracts_signal_is_neutral_without_contracts():
             )
         )
         db.commit()
-        signal = get_government_contracts_signal(db, "NONE", lookback_days=365, min_amount=1_000_000)
+        assert get_government_contracts_signal(db, "NONE")["active"] is None
+        signal = get_government_contracts_signal(db, "MSFT", lookback_days=365, min_amount=1_000_000)
 
     assert signal["active"] is False
     assert signal["direction"] == "neutral"
@@ -635,6 +637,7 @@ def test_recent_large_government_contract_caps_score_at_twenty():
 
 
 def test_guardrail_blocks_second_contract_run_within_twelve_hours(monkeypatch):
+    monkeypatch.setattr("app.ingest.government_contracts.fetch_award_transaction_history", lambda *a, **k: [])
     engine = _engine()
     testing_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     monkeypatch.setattr("app.ingest.government_contracts.SessionLocal", testing_session)
@@ -705,3 +708,95 @@ def test_contract_end_date_is_not_used_as_an_award_date():
     row["Start Date"] = None
     row["End Date"] = "2030-01-31"
     assert normalize_usaspending_award(row, load_ticker_aliases()) is None
+
+
+def test_daily_contract_resume_uses_committed_fingerprints_and_reconciles_corrections(monkeypatch):
+    from types import SimpleNamespace
+    from app.ingest import government_contracts as gc
+    from app.models import AppSetting
+    import json
+    import pytest
+    engine = _engine()
+    monkeypatch.setattr(gc, "SessionLocal", sessionmaker(bind=engine, autoflush=False))
+    monkeypatch.setattr(gc, "aliases_for_symbols", lambda *a: {"LMT": ["FIRST", "SECOND"]})
+    saved = []
+    cp = SimpleNamespace(kind="contracts_daily_v1", cycle="c", read=lambda: saved[-1] if saved else None,
+                         save=lambda s: saved.append(json.loads(json.dumps(s))))
+    clock = [100.]
+    monkeypatch.setattr(gc, "time_module", SimpleNamespace(time=lambda: clock[0], perf_counter=lambda: clock[0]))
+    rows = [_row(award_id="A1"), _row(award_id="A2", amount=7_250_000)]
+    seen = []
+
+    def fetch(**kw):
+        return rows if kw['recipient_search_text'] == "FIRST" else [rows[0], _row(award_id="A1", description="Correction")]
+
+    def history(key, **kw):
+        seen.append(key)
+        if len(seen) == 1:
+            clock[0] += 61
+        return []
+
+    monkeypatch.setattr(gc, "fetch_spending_by_award", fetch)
+    monkeypatch.setattr(gc, "fetch_award_transaction_history", history)
+    args = dict(checkpoint=cp, client=SimpleNamespace(), symbols=["LMT"], lookback_days=30, sleep_ms=0)
+    assert gc.ingest_government_contracts(**args)['status'] == 'yielded'
+    with Session(engine) as db:
+        assert len(list(db.scalars(select(GovernmentContract)))) == 1
+        assert db.get(AppSetting, gc.CONTRACT_INGEST_LAST_RUN_AT_KEY) is None
+    with pytest.raises(ValueError, match='continuation'):
+        gc.ingest_government_contracts(**args, limit=3)
+    rows.reverse()
+    result = gc.ingest_government_contracts(**args)
+    assert result['status'] == 'ok' and result['duplicate_awards'] == 1
+    assert result['inserted_count'] == 2 and result['updated_count'] == 1 and len(seen) == 3
+    with Session(engine) as db:
+        first = db.scalar(select(GovernmentContract).where(GovernmentContract.award_id == 'A1'))
+        assert first.description == 'Correction'
+        assert json.loads(db.get(Event, first.event_id).payload_json)['description'] == 'Correction'
+        assert db.get(AppSetting, gc.CONTRACT_INGEST_LAST_RUN_AT_KEY) is not None
+
+
+def test_daily_contract_timeout_and_exit_status(monkeypatch):
+    import pytest
+    from app.ingest import government_contracts as gc
+    from app.ingest_run import _payload_exit_code
+    session = gc.SpendingSession(0)
+    with pytest.raises(gc.ImportDeadline):
+        session.post(gc.USA_SPENDING_ENDPOINT)
+    for status, expected in [('partial', 1), ('yielded', 75), ('ok', 0), ('guarded_skip', 0)]:
+        assert _payload_exit_code({'job': 'government-contracts-daily', 'government_contracts': {'status': status}}) == expected
+
+
+def test_identical_replay_preserves_contract_updated_at(monkeypatch):
+    from app.ingest import government_contracts as gc
+    from sqlalchemy import event
+    db_engine = _engine()
+    monkeypatch.setattr(gc, "SessionLocal", sessionmaker(bind=db_engine, autoflush=False))
+    monkeypatch.setattr(gc, "fetch_spending_by_award", lambda **kw: [_row()])
+    monkeypatch.setattr(gc, "fetch_award_transaction_history", lambda *a, **kw: [])
+    args = dict(enforce_guardrail=False, sleep_ms=0)
+    gc.ingest_government_contracts(**args)
+    writes = []
+    @event.listens_for(db_engine, 'after_cursor_execute')
+    def record(conn, cursor, statement, *args):
+        sql = statement.lower()
+        if cursor.rowcount != 0 and sql.startswith(("update government_contracts ", "insert into government_contracts ")):
+            writes.append(sql)
+    assert gc.ingest_government_contracts(**args)['skipped_count'] == 1
+    assert not writes
+
+
+def test_reuse_session_retry_only_transient_reads(monkeypatch):
+    from app.ingest import government_contracts as gc
+    import requests
+    import pytest
+    calls = []
+    monkeypatch.setattr(gc.time_module, 'sleep', lambda seconds: calls.append(seconds))
+    def transient(self, url, **kwargs):
+        calls.append(kwargs['timeout'])
+        raise requests.Timeout()
+    monkeypatch.setattr(requests.Session, 'post', transient)
+    with gc.SpendingSession(float('inf')) as client:
+        with pytest.raises(requests.Timeout):
+            client.post(gc.USA_SPENDING_ENDPOINT)
+    assert calls == [(5, 15), 2, (5, 15)]

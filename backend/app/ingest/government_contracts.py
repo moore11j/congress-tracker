@@ -5,6 +5,7 @@ import difflib
 import hashlib
 import json
 import logging
+import os
 import re
 import time as time_module
 from collections import Counter, defaultdict
@@ -21,6 +22,38 @@ from sqlalchemy.orm import Session
 from app.db import SessionLocal, engine
 from app.models import AppSetting, Event, GovernmentContract, GovernmentContractAction
 from app.utils.symbols import normalize_symbol
+from app.services.portfolio_refresh_checkpoint import PortfolioCheckpoint
+
+
+class ContractsCheckpoint(PortfolioCheckpoint):
+    """Same scheduler ownership checks, separate checkpoint format."""
+    kind = "contracts_daily_v1"
+
+
+class SpendingSession(requests.Session):
+    """Reuse TLS connections and put a bound on waiting for each page."""
+    def __init__(self, deadline):
+        super().__init__()
+        self.deadline = deadline
+
+    def post(self, url, **kwargs):
+        if time_module.time() >= self.deadline:
+            raise ImportDeadline("Contract import budget exhausted")
+        kwargs["timeout"] = (5, 15)
+        # Both endpoints are read-only searches. Allow one delayed retry
+        # for a transport failure only. Preserve HTTP errors and rate limits.
+        try:
+            return super().post(url, **kwargs)
+        except (requests.Timeout, requests.ConnectionError):
+            if self.deadline - time_module.time() < 25:
+                raise
+            time_module.sleep(2)
+            return super().post(url, **kwargs)
+
+
+class ImportDeadline(RuntimeError):
+    pass
+
 
 logger = logging.getLogger(__name__)
 
@@ -268,8 +301,9 @@ def fetch_spending_by_award(
     recipient_search_text: str | None = None,
     award_type_codes: list[str] | None = None,
     verbose: bool = False,
+    client=requests,
 ) -> list[dict[str, Any]]:
-    today = date.today()
+    today = getattr(client, "as_of", None) or date.today()
     start_date = (today - timedelta(days=max(1, int(lookback_days or 365)))).isoformat()
     end_date = today.isoformat()
     page = 1
@@ -292,7 +326,7 @@ def fetch_spending_by_award(
             "sort": "Award Amount",
             "order": "desc",
         }
-        response = requests.post(USA_SPENDING_ENDPOINT, json=payload, timeout=45)
+        response = client.post(USA_SPENDING_ENDPOINT, json=payload, timeout=45)
         response.raise_for_status()
         body = response.json()
         page_rows = body.get("results") if isinstance(body, dict) else None
@@ -323,6 +357,7 @@ def fetch_award_transaction_history(
     limit: int = 5000,
     max_pages: int = 10,
     verbose: bool = False,
+    client=requests,
 ) -> list[dict[str, Any]]:
     cleaned_award_id = _clean_text(award_id)
     if not cleaned_award_id:
@@ -338,7 +373,7 @@ def fetch_award_transaction_history(
             "sort": "action_date",
             "order": "desc",
         }
-        response = requests.post(USA_SPENDING_TRANSACTIONS_ENDPOINT, json=payload, timeout=45)
+        response = client.post(USA_SPENDING_TRANSACTIONS_ENDPOINT, json=payload, timeout=45)
         response.raise_for_status()
         body = response.json()
         page_rows = body.get("results") if isinstance(body, dict) else None
@@ -533,6 +568,8 @@ def ingest_government_contracts(
     enforce_guardrail: bool = True,
     batch_size: int = 100,
     sleep_ms: int = 100,
+    checkpoint=None,
+    client=requests,
 ) -> dict[str, Any]:
     alias_map = load_ticker_aliases()
     requested_symbols = [symbol for symbol in (symbols or []) if normalize_symbol(symbol)]
@@ -576,11 +613,35 @@ def ingest_government_contracts(
     }
 
     now = datetime.now(timezone.utc)
+    started = time_module.time()
+    state = checkpoint.read() if checkpoint else None
+    if checkpoint and (not enforce_guardrail or dry_run or lookback_days != 30):
+        raise ValueError("Invalid daily import scope")
+    if checkpoint:
+        signature = hashlib.sha256(json.dumps(
+            [deduped_terms, lookback_days, min_award_amount, limit, max_pages, alias_map],
+            sort_keys=True).encode()).hexdigest()
+        if state is None:
+            state = {"kind": checkpoint.kind, "cycle_id": checkpoint.cycle, "signature": signature,
+                     "deadline": started + 1650, "remaining": 1140, "term": 0,
+                     "first_started": now.isoformat(), "seen": {}, "resume": []}
+        elif (state.get("signature") != signature or not state.get("continuation")
+              or not 0 <= state["term"] < max(1, len(deduped_terms))):
+            raise ValueError("Invalid contract continuation")
+        else:
+            summary = state["summary"]
+        client.as_of = datetime.fromisoformat(state["first_started"]).date()
+        client.deadline = min(state["deadline"] - 35, started + state["remaining"])
+        if started >= client.deadline:
+            raise ImportDeadline("Expired contract continuation")
     if enforce_guardrail and not dry_run:
         db = SessionLocal()
         try:
-            ensure_government_contracts_schema(db.get_bind())
+            if not state or not state.get("continuation"):
+                ensure_government_contracts_schema(db.get_bind())
             guardrail = _guardrail_state(db, now=now)
+            if not guardrail["allowed"] and state and state.get("continuation"):
+                raise RuntimeError("Intervening contract import")
             if not guardrail["allowed"]:
                 summary.update(
                     {
@@ -680,7 +741,29 @@ def ingest_government_contracts(
         finally:
             db.close()
 
-    for term in search_space:
+    # Save only after every pending row and event in this slice has committed.
+    # A repeat search may reorder awards. Match exact source rows, never offsets.
+    seen = state["seen"] if state else {}
+    start_term = state["term"] if state else 0
+    if state:
+        unmapped_counter.update(state.get("unmapped", {}))
+
+    def pause(index, completed):
+        elapsed = time_module.time() - started
+        if elapsed < 0 or time_module.time() >= client.deadline or state["remaining"] <= elapsed:
+            raise ImportDeadline("Contract import budget exhausted")
+        state.update(term=index, resume=sorted(completed), continuation=True,
+                     remaining=state["remaining"] - elapsed, summary=summary,
+                     unmapped=dict(unmapped_counter))
+        checkpoint.save(state)
+        return {**summary, "status": "yielded", "term_index": index}
+
+    for index, term in enumerate(search_space):
+        if index < start_term:
+            continue
+        if state and index > start_term and time_module.time() - started >= 60:
+            return pause(index, set())
+        completed = set(state["resume"]) if state and index == start_term else set()
         try:
             rows = fetch_spending_by_award(
                 lookback_days=lookback_days,
@@ -689,7 +772,10 @@ def ingest_government_contracts(
                 max_pages=max_pages,
                 recipient_search_text=term,
                 verbose=verbose,
+                client=client,
             )
+        except ImportDeadline:
+            raise
         except Exception as exc:
             record_external_error("award_search", term, exc)
             logger.warning(
@@ -699,10 +785,20 @@ def ingest_government_contracts(
                 exc_info=verbose,
             )
             continue
-        summary["fetched_count"] += len(rows)
         pending_rows: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
         pending_row_count = 0
+        processed = 0
         for raw_row in rows:
+            if state:
+                fingerprint = hashlib.sha256(json.dumps(raw_row, sort_keys=True).encode()).hexdigest()
+                if fingerprint in completed:
+                    continue
+                if processed and time_module.time() - started >= 60:
+                    persist_pending_rows(pending_rows, recipient_search_text=term)
+                    return pause(index, completed)
+                completed.add(fingerprint)
+                processed += 1
+            summary["fetched_count"] += 1
             recipient_name = _clean_text(raw_row.get("Recipient Name"))
             mapping = match_recipient_to_symbol(recipient_name, alias_map)
             if mapping is None:
@@ -719,6 +815,13 @@ def ingest_government_contracts(
             if dry_run:
                 continue
 
+            # Overlapping recipient aliases can return the identical award.
+            # Never deduplicate corrections or suppress a failed history lookup.
+            identity = normalized_row.get("award_id") or normalized_row["dedupe_key"]
+            if state and seen.get(identity) == fingerprint:
+                summary["duplicate_awards"] = summary.get("duplicate_awards", 0) + 1
+                continue
+            before_errors = summary["error_count"]
             action_rows = normalize_usaspending_actions(raw_row, parent_award=normalized_row)
             transaction_award_id = _award_transaction_lookup_id(raw_row) or normalized_row.get("award_id")
             if not action_rows and transaction_award_id:
@@ -727,7 +830,7 @@ def ingest_government_contracts(
                         action
                         for raw_action in fetch_award_transaction_history(
                             transaction_award_id,
-                            verbose=verbose,
+                            verbose=verbose, client=client,
                         )
                         for action in [
                             normalize_usaspending_action(
@@ -737,6 +840,8 @@ def ingest_government_contracts(
                         ]
                         if action is not None
                     ]
+                except ImportDeadline:
+                    raise
                 except Exception as exc:
                     record_external_error("transaction_history", transaction_award_id, exc)
                     logger.warning(
@@ -745,6 +850,11 @@ def ingest_government_contracts(
                         exc,
                         exc_info=verbose,
                     )
+            if state:
+                if before_errors == summary["error_count"]:
+                    seen[identity] = fingerprint
+                else:
+                    seen.pop(identity, None)
             pending_rows.append((normalized_row, action_rows))
             pending_row_count += 1 + len(action_rows)
             if pending_row_count >= summary["batch_size"]:
@@ -756,7 +866,7 @@ def ingest_government_contracts(
         # keeps the working set bounded and makes progress durable on long runs.
         persist_pending_rows(pending_rows, recipient_search_text=term)
 
-    summary["last_run_at"] = now.isoformat()
+    summary["last_run_at"] = state["first_started"] if state else now.isoformat()
     summary["unmapped_top_recipients"] = [
         {"recipient_name": name, "count": count}
         for name, count in unmapped_counter.most_common(10)
@@ -792,19 +902,28 @@ def run_government_contracts_ingest_job(
     batch_size: int = 100,
     sleep_ms: int = 100,
 ) -> dict[str, Any]:
-    return ingest_government_contracts(
-        lookback_days=lookback_days,
-        min_award_amount=min_award_amount,
-        max_pages=max_pages,
-        limit=limit,
-        symbols=symbols or DEFAULT_TARGET_SYMBOLS,
-        recipient=recipient,
-        dry_run=False,
-        verbose=False,
-        enforce_guardrail=True,
-        batch_size=batch_size,
-        sleep_ms=sleep_ms,
-    )
+    scheduled = (lookback_days == 30 and
+                 os.getenv("WALNUT_JOB_KEY") == "external-ingest-government-contracts-daily")
+    checkpoint = ContractsCheckpoint() if scheduled else None
+    client = SpendingSession(float("inf")) if scheduled else requests
+    try:
+        return ingest_government_contracts(
+            lookback_days=lookback_days,
+            min_award_amount=min_award_amount,
+            max_pages=max_pages,
+            limit=limit,
+            symbols=symbols or DEFAULT_TARGET_SYMBOLS,
+            recipient=recipient,
+            dry_run=False,
+            verbose=False,
+            enforce_guardrail=True,
+            batch_size=batch_size,
+            sleep_ms=sleep_ms,
+            checkpoint=checkpoint, client=client,
+        )
+    finally:
+        if scheduled:
+            client.close()
 
 
 def _upsert_government_contract(db: Session, values: dict[str, Any]) -> str:
@@ -836,6 +955,11 @@ def _upsert_government_contract(db: Session, values: dict[str, Any]) -> str:
     else:
         changed = False
 
+    if existing is not None and not changed:
+        _sync_government_contract_event(db, existing)
+        db.flush()
+        return "skipped"
+
     conflict_columns = ["source", "award_id"] if values.get("award_id") else ["source", "dedupe_key"]
     stmt = _government_contract_insert(db).values(**values)
     stmt = stmt.on_conflict_do_update(
@@ -845,6 +969,8 @@ def _upsert_government_contract(db: Session, values: dict[str, Any]) -> str:
     db.execute(stmt)
     db.flush()
 
+    if existing is not None:
+        db.expire(existing)  # Core upsert bypasses ORM identity-map synchronization.
     contract = _select_existing_government_contract(db, values)
     if contract is None:
         return "skipped"
@@ -881,6 +1007,11 @@ def _upsert_government_contract_action(db: Session, values: dict[str, Any]) -> s
     else:
         changed = False
 
+    if existing is not None and not changed:
+        _sync_government_contract_action_event(db, existing)
+        db.flush()
+        return "skipped"
+
     conflict_columns = (
         ["source", "parent_award_id", "modification_number"]
         if values.get("modification_number")
@@ -894,6 +1025,8 @@ def _upsert_government_contract_action(db: Session, values: dict[str, Any]) -> s
     db.execute(stmt)
     db.flush()
 
+    if existing is not None:
+        db.expire(existing)  # Core upsert bypasses ORM identity-map synchronization.
     action = _select_existing_government_contract_action(db, values)
     if action is None:
         return "skipped"

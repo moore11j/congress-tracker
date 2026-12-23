@@ -1666,6 +1666,12 @@ def _run_job_payload(job: str, *, trading_days_only: bool = False) -> dict[str, 
 
 
 def _payload_exit_code(payload: dict[str, object]) -> int:
+    if payload.get("job") == "government-contracts-daily":
+        result = payload.get("government_contracts") or {}
+        if result.get("status") == "yielded":
+            return 75
+        if result.get("status") in {"failed", "partial"}:
+            return 1
     return 1 if payload.get("status") == "failed" or (payload.get("job") == "outcome-ledger-hydrator" and payload.get("status") == "partial") else 0
 
 
