@@ -223,6 +223,7 @@ from app.services.government_contracts import get_government_contracts_for_symbo
 from app.services.government_contracts import get_government_contracts_summary
 from app.services.government_departments import canonical_department_name, get_department_profile, list_departments
 from app.services.profile_overviews import (
+    SummaryBatch,
     congress_overview as build_congress_overview,
     departments_overview as build_departments_overview,
     insiders_overview as build_insiders_overview,
@@ -3254,6 +3255,17 @@ def _run_profile_overview_prewarm(*, force_refresh: bool = False) -> dict[str, o
     deferred_keys: list[tuple[Any, ...]] = []
     db = SessionLocal()
 
+    def rest_between_reads(seconds: float) -> None:
+        # Only this private scheduled session can yield. End its read
+        # transaction before sleeping and restore the local scan limit.
+        if db.get_bind().dialect.name != "postgresql" or db.new or db.dirty or db.deleted:
+            return
+        db.rollback()
+        time.sleep(seconds)
+        db.execute(text("SET LOCAL max_parallel_workers_per_gather = 0"))
+
+    batch = SummaryBatch(rest_between_reads) if force_refresh else None
+
     def warm(key: tuple[Any, ...], builder: Any) -> None:
         if force_refresh and _profile_prewarm_deferred(db, key, datetime.now(timezone.utc)):
             db.rollback()  # End the read-only check before inspecting another key.
@@ -3280,6 +3292,7 @@ def _run_profile_overview_prewarm(*, force_refresh: bool = False) -> dict[str, o
                 key,
                 lambda include_institutions=include_institutions: build_profiles_summary(
                     db,
+                    _batch=batch,
                     activity_type="all",
                     activity_limit=25,
                     activity_per_type=activity_per_type,
