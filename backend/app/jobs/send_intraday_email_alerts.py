@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 
+from sqlalchemy import text
+
 from app.db import SessionLocal
 from app.services.email_intraday import (
     email_alert_sweep_lookback_minutes,
@@ -20,6 +22,10 @@ def main() -> None:
     args = parser.parse_args()
 
     with SessionLocal() as db:
+        # Restrict only this scheduled discovery transaction. Large event
+        # scans must not spawn a second and third database worker.
+        if db.get_bind().dialect.name == "postgresql":
+            db.execute(text("SET LOCAL max_parallel_workers_per_gather = 0"))
         results = run_intraday_alert_sweep(
             db,
             lookback_minutes=args.lookback_minutes,

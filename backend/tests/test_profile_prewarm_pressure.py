@@ -116,3 +116,25 @@ def test_hourly_families_use_opposite_slots_and_only_fresh_exact_keys(monkeypatc
     payload["locked"] = paid
     assert not main._profile_prewarm_deferred(db, institution, late)
     db.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("dialect", ["postgresql", "sqlite"])
+def test_intraday_scan_is_serial_only_in_its_postgres_transaction(monkeypatch, dialect):
+    from app.jobs import send_intraday_email_alerts as job
+    from unittest.mock import MagicMock
+
+    db = MagicMock()
+    db.get_bind.return_value.dialect.name = dialect
+    session = MagicMock()
+    session.return_value.__enter__.return_value = db
+    monkeypatch.setattr(job, "SessionLocal", session)
+    monkeypatch.setattr("sys.argv", ["alerts", "--dry-run"])
+    sweep = Mock(return_value=[])
+    monkeypatch.setattr(job, "run_intraday_alert_sweep", sweep)
+    job.main()
+    assert sweep.call_args.args[0] is db and sweep.call_args.kwargs["dry_run"]
+    if dialect == "postgresql":
+        assert str(db.execute.call_args.args[0]) == "SET LOCAL max_parallel_workers_per_gather = 0"
+    else:
+        db.execute.assert_not_called()
+    db.commit.assert_not_called()

@@ -6,31 +6,42 @@ from sqlalchemy import select, text
 from app.models import SeoEntitySnapshot
 from app.services.seo_snapshots import normalize_snapshot_key, refresh_ticker_seo_snapshot
 
-# Use the latest trading date, matching the renderer. Preserve the real event
-# symbol for the indexed disclosure lookup, then fold case before ranking.
+# Rank recent activity, overdue profiles and a rotating sample BEFORE any
+# price or disclosure lookup. At most 210 distinct published ticker keys.
 CANDIDATES = """
-SELECT s.entity_key AS symbol,s.generated_at,p.updated_at AS price_at,
-       coalesce(e.activity,0) AS activity,
-       CASE WHEN p.updated_at<=s.generated_at THEN
-         (SELECT max(ev.ts)
-          FROM events ev
-          WHERE ev.symbol=e.symbol
-            AND ev.event_type IN ('congress_trade','insider_trade')
-            AND ev.ts>s.generated_at AND ev.ts<=CURRENT_TIMESTAMP)
-       END AS disclosure_at, e.symbol AS event_symbol
-FROM seo_entity_snapshots s
+WITH inventory AS MATERIALIZED (
+    SELECT entity_key, generated_at FROM seo_entity_snapshots
+    WHERE entity_type='ticker' AND indexable IS TRUE
+), recent AS MATERIALIZED (
+    SELECT symbol FROM events WHERE ts <= CURRENT_TIMESTAMP ORDER BY ts DESC LIMIT 500
+), activity AS (
+    SELECT upper(symbol) AS symbol, count(*) AS hits FROM recent
+    WHERE symbol IS NOT NULL GROUP BY upper(symbol)
+), pool AS MATERIALIZED (
+    (SELECT i.entity_key FROM inventory i JOIN activity a ON a.symbol=i.entity_key
+     ORDER BY a.hits DESC, i.entity_key LIMIT 60)
+    UNION
+    (SELECT entity_key FROM inventory ORDER BY generated_at, entity_key LIMIT 100)
+    UNION
+    (SELECT entity_key FROM inventory
+     ORDER BY md5(entity_key || CURRENT_DATE::text), entity_key LIMIT 50)
+)
+SELECT s.entity_key, s.generated_at, p.updated_at, coalesce(a.hits, 0),
+       CASE WHEN p.updated_at <= s.generated_at THEN (
+           SELECT max(ev.ts) FROM events ev
+           WHERE ev.symbol=s.entity_key AND ev.event_type IN ('congress_trade','insider_trade')
+             AND ev.ts>s.generated_at AND ev.ts<=CURRENT_TIMESTAMP
+       ) END AS disclosure_at, s.entity_key AS event_symbol
+FROM pool
+JOIN inventory s USING (entity_key)
 JOIN ticker_meta t ON upper(t.symbol)=s.entity_key
+LEFT JOIN activity a ON a.symbol=s.entity_key
 JOIN LATERAL (
     SELECT updated_at, date, close FROM price_cache p
     WHERE upper(p.symbol)=s.entity_key
     ORDER BY p.date DESC LIMIT 1
 ) p ON true
-LEFT JOIN (
-    SELECT symbol, count(*) AS activity FROM events
-    WHERE symbol IS NOT NULL GROUP BY symbol
-) e ON upper(e.symbol)=s.entity_key
-WHERE s.entity_type='ticker' AND s.indexable IS TRUE
-  AND p.date <= to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD')
+WHERE p.date <= to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC','YYYY-MM-DD')
   AND p.date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
   AND p.close > 0 AND p.close < 'Infinity'::float8
   AND t.company_name IS NOT NULL AND trim(t.company_name)<>''
@@ -39,7 +50,7 @@ LIMIT 5001
 
 
 def grouped(rows):
-    """Group mixed-case event symbols without accepting duplicate metadata."""
+    """Reject ambiguous metadata instead of applying the same ticker twice."""
     if len(rows) > 5000:
         raise ValueError("inventory too large, skip rather than truncate")
     collapsed = {}
@@ -71,7 +82,7 @@ def choose(rows, now, cap=125):
         and (generated < price or (disclosure and generated < disclosure <= now))
     ]
     busy = sorted(eligible, key=lambda row: (-row[3], -row[2].timestamp(), row[0]))
-    priority = busy[:max(1, cap * 2 // 5)]
+    priority = [row for row in busy if row[3] > 0][:max(1, cap * 2 // 5)]
     tail = sorted(busy[len(priority):], key=lambda row: (row[1], -row[3], row[0]))
     return [row[0] for row in (priority + tail)[:cap]]
 
