@@ -27,6 +27,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
+      - uses: ./.github/actions/pillow-build
       - run: python -m pip install -r backend/requirements.txt pytest
       - working-directory: backend
         run: python -m pytest tests/test_search_suggest.py tests/test_universal_search.py tests/test_sec_metadata_consumers.py -q --junitxml=search-results.xml

@@ -34,6 +34,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+      - uses: ./.github/actions/pillow-build
       - run: python -m pip install -r backend/requirements.txt pytest httpx httpx2
       - name: Synthetic billing and PostgreSQL concurrency
         working-directory: backend
