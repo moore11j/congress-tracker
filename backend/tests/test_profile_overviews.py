@@ -1089,3 +1089,55 @@ def test_departments_overview_keeps_department_row_deltas_when_recent_ingest_is_
     assert payload["summary"][0]["change_pct"] is None
     assert payload["top_departments"][0]["previous_value"] == 600_000_000
     assert payload["top_departments"][0]["change_pct"] == -98.33333333333333
+
+
+@pytest.mark.parametrize("first_pro", [False, True])
+def test_batch_matches_independent_tiers_without_sharing_access(first_pro):
+    from sqlalchemy import event
+    from app.services.profile_overviews import SummaryBatch
+    db = _db()
+    db.add(Event(event_type="institutional_accumulation", ts=datetime.now(timezone.utc),
+                 symbol="MSFT", source="test", member_name="Restricted Test Institution", payload_json="{}"))
+    db.add(Event(event_type="congress_trade", ts=datetime.now(timezone.utc), symbol="MSFT",
+                 source="test", member_name="Example", trade_type="purchase", payload_json="{}"))
+    db.commit()
+    reads = []
+    @event.listens_for(db.get_bind(), "before_cursor_execute")
+    def track(conn, cursor, statement, *args):
+        if statement.strip().upper().startswith(("SELECT", "WITH")):
+            reads.append(statement)
+    tiers = [first_pro, not first_pro]
+    def render(tier, batch):
+        return profiles_summary(db, include_activity=True, activity_per_type=5,
+                                include_institutions=tier, _batch=batch)
+    standalone = [render(tier, None) for tier in tiers]
+    baseline = len(reads)
+    reads.clear()
+    pair = SummaryBatch()
+    together = [render(tier, pair) for tier in tiers]
+    assert together == standalone
+    assert len(reads) < baseline * 0.8
+    for tier, payload in zip(tiers, together):
+        assert ("Restricted Test Institution" in json.dumps(payload, default=str)) == tier
+        assert next(c for c in payload["cards"] if c["kind"] == "institutions")["locked"] == (not tier)
+    together[0]["activity_mix"][0]["value"] = -99
+    assert together[1] == standalone[1]
+    assert not SummaryBatch().values
+    db.close()
+
+
+def test_batch_rests_only_after_slow_reads_and_caps_rest(monkeypatch):
+    from app.services import profile_overviews as views
+    from types import SimpleNamespace
+    clock = [0.0]
+    monkeypatch.setattr(views, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    rests = []
+    batch = views.SummaryBatch(rests.append)
+    def slow():
+        clock[0] += 5
+        return [1]
+    for i in range(8):
+        assert batch.read(str(i), slow) == [1]
+        assert batch.read(str(i), lambda: pytest.fail("duplicate")) == [1]
+    assert rests == [3.0] * 4
+    assert clock[0] == 40

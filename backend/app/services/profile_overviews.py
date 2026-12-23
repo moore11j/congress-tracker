@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import copy
 import json
+import time
 import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from sqlalchemy import and_, case, func, literal, or_, select, tuple_, union_all
 from sqlalchemy.orm import Session
@@ -53,6 +55,31 @@ GOVERNMENT_CONTRACT_COMPARISON_MIN_COVERAGE_RATIO = 0.6
 GOVERNMENT_CONTRACT_COMPARISON_MIN_PRIOR_ROWS = 500
 
 
+class SummaryBatch:
+    """Keep only tier-independent aggregates for one scheduled pair."""
+
+    def __init__(self, rest: Callable[[float], None] | None = None):
+        self.as_of = datetime.now(timezone.utc)
+        self.values: dict[str, Any] = {}
+        self.rest = rest
+        self.remaining_rest = 12.0
+
+    def read(self, key: str, build: Callable[[], Any]) -> Any:
+        if key not in self.values:
+            started = time.monotonic()
+            self.values[key] = build()
+            elapsed = time.monotonic() - started
+            if self.rest and elapsed >= 1 and self.remaining_rest > 0:
+                delay = min(elapsed, 3.0, self.remaining_rest)
+                self.rest(delay)
+                self.remaining_rest -= delay
+        return copy.deepcopy(self.values[key])
+
+
+def _uncached(key: str, build: Callable[[], Any]) -> Any:
+    return build()
+
+
 def profiles_summary(
     db: Session,
     *,
@@ -61,20 +88,22 @@ def profiles_summary(
     activity_per_type: int | None = None,
     include_institutions: bool = False,
     include_activity: bool = False,
+    _batch: SummaryBatch | None = None,
 ) -> dict[str, Any]:
-    today = date.today()
+    common = _batch.read if _batch else _uncached
+    today = _batch.as_of.date() if _batch else date.today()
     period_start = today - timedelta(days=365)
     previous_period_start = period_start - timedelta(days=365)
     period_end = today + timedelta(days=1)
     period_label = "latest 365 days vs prior 365 days"
 
-    congress_current = _congress_profile_period_metrics(db, since=period_start, before=period_end)
-    congress_previous = _congress_profile_period_metrics(db, since=previous_period_start, before=period_start)
-    insider_current = _insider_profile_period_metrics(db, since=period_start, before=period_end)
-    insider_previous = _insider_profile_period_metrics(db, since=previous_period_start, before=period_start)
-    department_current = _government_contract_period_metrics(db, since=period_start, before=period_end)
-    department_previous = _government_contract_period_metrics(db, since=previous_period_start, before=period_start)
-    institutional_current, institutional_previous, institutional_comparison, institutional_period = _institutional_profile_period_metrics(db)
+    congress_current = common("congress_current", lambda: _congress_profile_period_metrics(db, since=period_start, before=period_end))
+    congress_previous = common("congress_previous", lambda: _congress_profile_period_metrics(db, since=previous_period_start, before=period_start))
+    insider_current = common("insider_current", lambda: _insider_profile_period_metrics(db, since=period_start, before=period_end))
+    insider_previous = common("insider_previous", lambda: _insider_profile_period_metrics(db, since=previous_period_start, before=period_start))
+    department_current = common("department_current", lambda: _government_contract_period_metrics(db, since=period_start, before=period_end))
+    department_previous = common("department_previous", lambda: _government_contract_period_metrics(db, since=previous_period_start, before=period_start))
+    institutional_current, institutional_previous, institutional_comparison, institutional_period = common("institutional_current", lambda: _institutional_profile_period_metrics(db))
 
     congress_trade_count = congress_current["trades"]
     active_members = congress_current["active_members"]
@@ -84,7 +113,7 @@ def profiles_summary(
     department_count = department_current["departments"]
     latest_institutional_value = institutional_current["portfolio_value"]
     institutional_count = institutional_current["institutions"]
-    card_trends = _profile_card_trends(db, institutional_period=institutional_period)
+    card_trends = common("card_trends", lambda: _profile_card_trends(db, institutional_period=institutional_period))
     return {
         "status": "ok",
         "cards": [
@@ -143,6 +172,7 @@ def profiles_summary(
             db,
             include_institutions=include_institutions,
             include_rankings=True,
+            _batch=_batch,
             metric_overrides={
                 "department_count": department_count,
                 "contract_value": contract_value,
@@ -162,13 +192,13 @@ def profiles_summary(
             per_type_limit=activity_per_type,
             include_institutions=include_institutions,
         ) if include_activity else [],
-        "activity_mix": _profile_activity_mix(
+        "activity_mix": common("activity_mix", lambda: _profile_activity_mix(
             db,
             congress_trades=congress_trade_count,
             insider_trades=insider_trade_count,
             institutional_period=institutional_period,
             department_events=department_current["contract_count"],
-        ),
+        )),
         "activity_by_profile_type": _profile_activity_by_month(db, include_institutions=include_institutions),
         "top_moving_sectors": _top_profile_sector_movers(db, include_institutions=include_institutions),
     }
@@ -494,8 +524,10 @@ def profile_directories(
     include_institutions: bool = False,
     include_rankings: bool = True,
     metric_overrides: dict[str, Any] | None = None,
+    _batch: SummaryBatch | None = None,
 ) -> list[dict[str, Any]]:
-    since = datetime.now(timezone.utc) - timedelta(days=365)
+    common = _batch.read if _batch else _uncached
+    since = (_batch.as_of if _batch else datetime.now(timezone.utc)) - timedelta(days=365)
     congress_base = _event_query("congress_trade", since=since)
     insider_base = _insider_transaction_filters(since=since.date())
     overrides = metric_overrides or {}
@@ -531,7 +563,7 @@ def profile_directories(
                     "currency",
                     f"{int(row.get('trades') or 0):,} trades",
                 )
-                for row in _top_congress_members(db, congress_base, limit=4)
+                for row in common("_top_congress_members", lambda: _top_congress_members(db, congress_base, limit=4))
             ] if include_rankings else [],
             "Most Traded Tickers",
             [
@@ -542,7 +574,7 @@ def profile_directories(
                     "currency",
                     row.get("company") if row.get("company") != row.get("symbol") else None,
                 )
-                for row in _most_traded_event_stocks(db, congress_base, limit=4)
+                for row in common("_most_traded_event_stocks", lambda: _most_traded_event_stocks(db, congress_base, limit=4))
             ] if include_rankings else [],
             "Open Congress profiles",
         ),
@@ -564,7 +596,7 @@ def profile_directories(
                     "currency",
                     " - ".join(part for part in [str(row.get("symbol") or ""), f"{int(row.get('trades') or 0):,} trades"] if part),
                 )
-                for row in _top_insiders(db, insider_base, limit=4)
+                for row in common("_top_insiders", lambda: _top_insiders(db, insider_base, limit=4))
             ] if include_rankings else [],
             "Cluster Buying",
             [
@@ -575,7 +607,7 @@ def profile_directories(
                     "currency",
                     f"{int(row.get('unique_insiders') or 0):,} insiders",
                 )
-                for row in _cluster_buying(db, since=since, limit=4)
+                for row in common("_cluster_buying", lambda: _cluster_buying(db, since=since, limit=4))
             ] if include_rankings else [],
             "Open insider profiles",
         ),
@@ -658,7 +690,7 @@ def profile_directories(
                     "currency",
                     f"{int(row.get('contracts') or 0):,} contracts",
                 )
-                for row in _top_departments(db, limit=4)
+                for row in common("_top_departments", lambda: _top_departments(db, limit=4))
             ] if include_rankings else [],
             "Top Vendors",
             [
@@ -669,7 +701,7 @@ def profile_directories(
                     "currency",
                     row.get("vendor") if row.get("vendor") != row.get("symbol") else None,
                 )
-                for row in _top_vendors(db, limit=4)
+                for row in common("_top_vendors", lambda: _top_vendors(db, limit=4))
             ] if include_rankings else [],
             "Open department profiles",
         )
