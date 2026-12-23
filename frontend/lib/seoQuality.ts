@@ -194,6 +194,7 @@ export function departmentHasIndexableContent(profile: DepartmentProfileResponse
 
 export function sitemapUrlset(appUrl: string, pages: readonly SeoPilotPage[]) {
   const canonicalPages = new Map<string, SeoPilotPage>();
+  const today = new Date().toISOString().slice(0, 10);
   for (const page of pages) {
     const url = new URL(page.path, appUrl).toString();
     const correction = sitemapCorrections[url];
@@ -202,7 +203,10 @@ export function sitemapUrlset(appUrl: string, pages: readonly SeoPilotPage[]) {
     if (canonical.origin !== new URL(appUrl).origin || canonical.search || canonical.hash) continue;
     if (sitemapCorrections[canonical.toString()]?.exclude) continue;
     const existing = canonicalPages.get(canonical.pathname);
-    if (!existing || existing.lastmod < page.lastmod) canonicalPages.set(canonical.pathname, { ...page, path: canonical.pathname });
+    const date = page.lastmod;
+    const lastmod = /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= today
+      && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date ? date : "";
+    if (!existing || existing.lastmod < lastmod) canonicalPages.set(canonical.pathname, { ...page, lastmod, path: canonical.pathname });
   }
   pages = [...canonicalPages.values()];
   return `<?xml version="1.0" encoding="UTF-8"?>

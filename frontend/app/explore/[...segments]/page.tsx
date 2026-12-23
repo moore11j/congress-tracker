@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { appPageMetadata, appCanonicalUrl } from "@/lib/marketingMetadata";
-import { directoryCategories, directoryPath, DIRECTORY_PAGE_SIZE, getDirectoryEntries, isDirectoryCategory } from "@/lib/publicDirectory";
+import { directoryCategories, directoryPageLinks, directoryPath, DIRECTORY_PAGE_SIZE, getDirectoryEntries, isDirectoryCategory } from "@/lib/publicDirectory";
 
 export const dynamic = "force-dynamic";
 type Props = { params: Promise<{ segments: string[] }> };
@@ -52,7 +52,7 @@ export default async function DirectoryPage({ params }: Props) {
       </li>)}
     </ul>
     <nav aria-label={`${topic.title} directory pages`} className="mt-8 flex flex-wrap gap-2">
-      {Array.from({ length: view.pages }, (_, index) => index + 1).map(page => <Link key={page} href={directoryPath(view.category, page)} prefetch={false} aria-current={page === view.page ? "page" : undefined} className={`rounded border px-3 py-2 text-sm ${page === view.page ? "border-emerald-300 text-emerald-200" : "border-white/10 text-slate-300 hover:text-white"}`}>Page {page}</Link>)}
+      {directoryPageLinks(view.page, view.pages).map(page => <Link key={page} href={directoryPath(view.category, page)} prefetch={false} aria-current={page === view.page ? "page" : undefined} className={`rounded border px-3 py-2 text-sm ${page === view.page ? "border-emerald-300 text-emerald-200" : "border-white/10 text-slate-300 hover:text-white"}`}>Page {page}</Link>)}
     </nav>
   </section>;
 }

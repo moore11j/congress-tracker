@@ -13,12 +13,13 @@ export async function GET() {
     .then((response) => {
       const pagesByPath = new Map<string, SeoPilotPage>();
       for (const item of response.items) {
+        if (!item.indexable || item.entity_type !== "member") continue;
         const path = memberSitemapPath(item);
         if (pagesByPath.has(path)) continue;
         pagesByPath.set(path, {
           type: "member",
           path,
-          lastmod: (item.data_as_of ?? item.updated_at ?? new Date().toISOString()).slice(0, 10),
+          lastmod: (item.data_as_of ?? item.updated_at ?? "").slice(0, 10),
           rationale: "Indexable Congress member guest profile page.",
         });
       }

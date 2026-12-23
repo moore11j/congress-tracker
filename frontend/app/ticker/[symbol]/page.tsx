@@ -75,7 +75,7 @@ import { resolveCongressActivityPrice, resolveInsiderActivityDisplay } from "@/l
 import { optionalPageAuthState, requestMayHavePageAuthState } from "@/lib/serverAuth";
 import { gainLossLabel, tickerGainLossTooltip } from "@/lib/gainLossCopy";
 import { WALNUT_APP_URL, WALNUT_SOCIAL_IMAGE_ALT, WALNUT_SOCIAL_IMAGE_URL, appCanonicalUrl, appPageMetadata } from "@/lib/marketingMetadata";
-import { hasResolvedTickerProfile, usablePublicTickerSnapshot, tickerSeoTitle, tickerSeoDescription } from "@/lib/tickerSeo";
+import { isPublicResearchSection, publicCompanyBriefs, hasResolvedTickerProfile, usablePublicTickerSnapshot, tickerSeoTitle, tickerSeoDescription } from "@/lib/tickerSeo";
 
 type Props = {
   params: Promise<{ symbol: string }>;
@@ -3760,26 +3760,44 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
   const [entitlements, relatedResearch] = await Promise.all([entitlementsRequest, relatedResearchRequest]);
   const profile = contextBundleResult.profile;
   if (!profile) return <MissingTickerSearchFallback symbol={normalizedSymbol} />;
+  // Render the same dated public facts for readers and crawlers. Never
+  // merge a historical price or a disclosure count into the live workspace.
+  const unresolvedPublic = publicStalePageCache && !useAnonymousTickerSsrShell && !hasResolvedTickerProfile(profile);
+  const snapshot = unresolvedPublic
+    ? ("snapshot" in contextBundleResult && contextBundleResult.snapshot
+      ? contextBundleResult.snapshot : await loadPublicTickerSnapshot(normalizedSymbol))
+    : null;
+  const saved = snapshot && usablePublicTickerSnapshot(snapshot, normalizedSymbol) ? snapshot : null;
+  const savedName = saved ? String(saved.payload.company_name).trim() : null;
+  const publicEvidence = saved ? (
+    <section aria-label="Saved public research" className={cardClassName}>
+      <h2 className="text-xl font-semibold text-white">{savedName}</h2>
+      <p className="mt-2 text-sm text-slate-400">Public data as of {formatDateShort(saved.data_as_of!)}. This is a historical snapshot, not a live quote.</p>
+      {saved.payload.sections?.filter(isPublicResearchSection).map(section => (
+        <div key={section.heading} className="mt-4">
+          <h3 className="font-semibold text-slate-200">{section.heading}</h3>
+          <p className="mt-1 text-sm text-slate-400">{section.body}</p>
+        </div>
+      ))}
+    </section>
+  ) : null;
+  const briefs = publicStalePageCache ? publicCompanyBriefs(relatedResearch, normalizedSymbol) : [];
+  const briefLinks = briefs.length ? (
+    <nav aria-label={`Research on ${normalizedSymbol}`} className="flex flex-col items-start gap-2 text-sm">
+      <h2 className="font-semibold text-white">Research on {normalizedSymbol}</h2>
+      {briefs.map(brief => (
+        <a key={brief.route} className="text-emerald-200 hover:underline" href={`https://walnutmarkets.com${brief.route}`}>
+          {brief.title} <span className="text-slate-400">· {brief.publishedAt.slice(0, 10)}</span>
+        </a>
+      ))}
+    </nav>
+  ) : null;
   if (!useAnonymousTickerSsrShell && !hasResolvedTickerProfile(profile) && !userAgentLooksInteractiveBrowser(requestHeaders.get("user-agent"))) {
-    const snapshot = "snapshot" in contextBundleResult && contextBundleResult.snapshot
-      ? contextBundleResult.snapshot : await loadPublicTickerSnapshot(normalizedSymbol);
-    const available = usablePublicTickerSnapshot(snapshot, normalizedSymbol);
     return (
       <div className="space-y-5 py-6">
         <h1 className="break-words text-2xl font-semibold text-white">{normalizedSymbol} Stock Research</h1>
-        <p className="text-sm text-slate-300">{available ? "Explore the latest saved public research and disclosures for this stock." : "Current ticker research is temporarily unavailable. Please try again shortly."}</p>
-        {available && snapshot ? (
-          <section className={cardClassName}>
-            <h2 className="text-xl font-semibold text-white">{String(snapshot.payload.company_name)}</h2>
-            <p className="mt-2 text-sm text-slate-400">Public data as of {formatDateShort(snapshot.data_as_of!)}. This is a historical snapshot, not a live quote.</p>
-            {snapshot.payload.sections?.filter((section) => section.heading && section.body).map((section) => (
-              <div key={section.heading} className="mt-4">
-                <h3 className="font-semibold text-slate-200">{section.heading}</h3>
-                <p className="mt-1 text-sm text-slate-400">{section.body}</p>
-              </div>
-            ))}
-          </section>
-        ) : <p className="text-sm text-slate-400">No public research snapshot is currently available for this ticker.</p>}
+        {publicEvidence ?? <p className="text-sm text-slate-400">No public research snapshot is currently available for this ticker.</p>}
+        {briefLinks}
         <Link href="/screener" className={ghostButtonClassName}>Open Screener</Link>
       </div>
     );
@@ -3828,7 +3846,7 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
   const headerMetadata = tickerHeaderMetadata(profile.ticker);
   const headerExchange = cleanTickerHeaderMetadata(profile.ticker.exchange_short_name ?? profile.ticker.exchange);
   const headerCurrency = cleanTickerHeaderMetadata(contextBundle?.identity?.currency);
-  const tickerName = tickerCompanyName(profile.ticker, contextBundle?.identity);
+  const tickerName = savedName ?? (unresolvedPublic ? null : tickerCompanyName(profile.ticker, contextBundle?.identity));
   const showTickerName = Boolean(tickerName && tickerName.toUpperCase() !== profile.ticker.symbol.toUpperCase());
   const limitedDataMessage = profile.ticker.limited_data_state ? profile.ticker.limited_data_message ?? "Limited price history available" : null;
   // Congress and insider rows also feed the buy/sell counts and participant
@@ -4027,6 +4045,8 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
           <Link href="/?mode=all" className={ghostButtonClassName}>Back to feed</Link>
         </div>
       </div>
+      {publicEvidence}
+      {saved && briefLinks}
       <Suspense fallback={<DeferredTickerSummarySkeleton />}>
         <DeferredTickerContent
           activityPromise={activityPromise}
@@ -4053,6 +4073,7 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
           deferHeavyTickerLoads={Boolean(shellFallbackMessage)}
         />
       </Suspense>
+      {!saved && briefLinks}
     </div>
   );
 }

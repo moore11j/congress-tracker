@@ -33,7 +33,7 @@ export default async function ResearchBriefsPage({ searchParams }: Props) {
         <div className="mt-5 max-w-3xl">
           <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">Research Briefs</h1>
           <p className="mt-2 text-sm leading-6 text-slate-400">
-            A Walnut research brief is a dated analysis of a company, ownership change or government-contract question. Read each brief alongside its sources and reporting limits.
+            All published Walnut research briefs appear here by date. Compare company filings, ownership changes and government contracts. Check the reporting period and sources before using a figure.
           </p>
           <p className="mt-2 text-xs leading-5 text-slate-400">
             Learn how we use sources and AI, attribute research, and handle corrections in our{" "}

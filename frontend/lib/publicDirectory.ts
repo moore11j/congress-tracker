@@ -2,6 +2,7 @@ import { cache } from "react";
 import { unstable_cache } from "next/cache";
 import { getDepartments, getPublicInstitutionIndex, getSeoSnapshotIndex } from "@/lib/api";
 import { departmentHref } from "@/lib/departments";
+import { listedTickerSnapshot } from "@/lib/tickerSeo";
 import { insiderSitemapPages } from "@/lib/insiderSeo";
 import { nameToSlug } from "@/lib/memberSlug";
 import { sitemapCorrections } from "@/lib/sitemapCorrections";
@@ -23,6 +24,19 @@ export function isDirectoryCategory(value: string): value is DirectoryCategory {
 
 export function directoryPath(category: DirectoryCategory, page = 1) {
   return `/explore/${category}${page > 1 ? `/${page}` : ""}`;
+}
+
+// Jump to the start of any group, then to any page in that group.
+// Keep adjacent links at group boundaries and a single URL for page one.
+export function directoryPageLinks(page: number, pages: number): number[] {
+  const width = Math.ceil(Math.sqrt(pages));
+  const start = 1 + Math.floor((page - 1) / width) * width;
+  const links = new Set([1, pages, page]);
+  for (let i = 1; i <= pages; i += width) links.add(i);
+  for (let i = start; i < start + width && i <= pages; i++) links.add(i);
+  if (page > 1) links.add(page - 1);
+  if (page < pages) links.add(page + 1);
+  return [...links].sort((a, b) => a - b);
 }
 
 export function normalizeDirectoryEntries(entries: DirectoryEntry[]): DirectoryEntry[] {
@@ -59,7 +73,7 @@ async function loadEntries(category: DirectoryCategory): Promise<DirectoryEntry[
       path: row.path, name: names.get(row.path.match(/(\d{10})$/)?.[1] ?? "") ?? "", date: row.lastmod,
     })));
   }
-  return normalizeDirectoryEntries(data.items.filter(row => row.indexable).map(row => {
+  return normalizeDirectoryEntries(data.items.filter(row => type === "ticker" ? listedTickerSnapshot(row) : row.indexable).map(row => {
     const name = String(row.payload.member_name ?? "").trim();
     const slug = row.canonical_path.match(/^\/member\/([^/?#]+)/)?.[1] ?? row.entity_key;
     return type === "member"
@@ -70,4 +84,4 @@ async function loadEntries(category: DirectoryCategory): Promise<DirectoryEntry[
 
 // Cache only public directory data. A failed upstream read throws and is never
 // stored as a successful empty directory. No profile-by-profile API fan-out.
-export const getDirectoryEntries = cache(unstable_cache(loadEntries, ["public-directory-v1"], { revalidate: 1800 }));
+export const getDirectoryEntries = cache(unstable_cache(loadEntries, ["public-directory-v2"], { revalidate: 1800 }));
