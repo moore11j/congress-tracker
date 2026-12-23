@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import vm from "node:vm";
 import test from "node:test";
 import ts from "typescript";
@@ -11,8 +12,8 @@ function load(file, env = { ...process.env, VERCEL_ENV: "production" }) {
   const source = fs.readFileSync(file, "utf8");
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(js, { exports, process: { env }, URL, URLSearchParams, Headers, console, require: (name) => {
-    if (name.startsWith("@/")) return load(`${name.slice(2)}.ts`);
-    if (name.startsWith("./lib/")) return load(`${name.slice(2)}.ts`);
+    if (name.startsWith("@/")) return load(`${name.slice(2)}.ts`, env);
+    if (name.startsWith("./")) return load(path.join(path.dirname(file), `${name}.ts`), env);
     return require(name);
   } });
   return exports;

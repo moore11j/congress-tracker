@@ -12,6 +12,7 @@ function route(kind, reject) {
   if(name==='next/server')return {NextResponse};
   if(name==='@/lib/api')return {getSeoSnapshotIndex:fetchIndex,getPublicInstitutionIndex:fetchIndex,getDepartments:fetchIndex};
   if(name==='@/lib/seoQuality')return {sitemapUrlset:()=>'<urlset />'};
+  if(name==='@/lib/tickerSeo')return {listedTickerSnapshot:()=>true};
   if(name==='@/lib/insiderSeo')return {insiderSitemapPages:()=>[]};
   if(name==='@/lib/memberSlug')return {nameToSlug:s=>s};
   if(name==='@/lib/departments')return {departmentHref:s=>s};

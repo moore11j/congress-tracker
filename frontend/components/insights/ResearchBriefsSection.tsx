@@ -165,11 +165,22 @@ export async function ResearchBriefsSection({ mode = "preview", page = 1 }: Rese
               {canShowMore ? (
                 <Link
                   href={researchArchiveHref(pageIndex + 2)}
+                  prefetch={false}
                   rel="next"
                   className="inline-flex min-h-10 items-center justify-center rounded-lg border border-emerald-300/35 bg-emerald-300/10 px-4 py-2 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-300/15"
                 >
-                  More research briefs
+                  {isArchive && page === 1 ? "Page 2" : "More research briefs"}
                 </Link>
+              ) : null}
+              {isArchive && page === 1 && totalPages > 2 ? (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {Array.from({ length: Math.min(10, totalPages - 2) }, (_, i) => i + 3).map(number => (
+                    <Link key={number} prefetch={false} href={researchArchiveHref(number)}
+                      className="rounded-lg border border-white/10 px-3 py-2 text-sm text-emerald-200 hover:border-emerald-300/40">
+                      Page {number}
+                    </Link>
+                  ))}
+                </div>
               ) : null}
             </nav>
           ) : null}

@@ -12,7 +12,8 @@ const require = createRequire(import.meta.url);
 function harness(fail = false) {
   const api = { getSeoSnapshotIndex: async () => {
     if (fail) throw new Error("upstream unavailable");
-    return { items: Array.from({ length: 205 }, (_, i) => ({ indexable: true, entity_key: `S${String(i).padStart(3, "0")}`, canonical_path: `/ticker/S${String(i).padStart(3, "0")}`, payload: {} })) };
+    return { items: Array.from({ length: 205 }, (_, i) => ({ indexable: true, entity_key: `S${String(i).padStart(3, "0")}`, canonical_path: `/ticker/S${String(i).padStart(3, "0")}`, entity_type: "ticker", data_as_of: "2026-08-10",
+      payload: { symbol: `S${String(i).padStart(3, "0")}`, company_name: `Issuer ${i}`, sections: [{heading: "Disclosure", body: "Reported holding"}] } })) };
   } };
   const modules = new Map();
   function load(file) {
@@ -80,4 +81,19 @@ test("research lastmod respects actual updates without inventing a fresh date", 
   assert.equal(researchLastmod({ slug: "untouched", publishedAt: "2026-07-20", updatedAt: "2026-08-20" }), "2026-08-20");
   assert.equal(researchLastmod({ slug: "public-companies-winning-nasa-contracts", publishedAt: "2026-08-20" }), "2026-09-25");
   assert.equal(researchLastmod({ slug: "unknown" }), "");
+});
+
+test("all 161 insider pages remain within two navigation steps, including boundary pages", () => {
+  const { directoryPageLinks } = harness()("lib/publicDirectory.ts");
+  for (const total of [1, 3, 11, 39, 161, 500]) {
+    const first = directoryPageLinks(1, total);
+    assert.equal(new Set(first.flatMap(p => directoryPageLinks(p, total))).size, total);
+    for (let p = 1; p <= total; p++) {
+      const links = directoryPageLinks(p, total);
+      assert.equal(links.length, new Set(links).size);
+      assert.ok(links.length <= 2 * Math.ceil(Math.sqrt(total)) + 2);
+      assert.ok(links.every(n => n >= 1 && n <= total));
+      for (const n of [1, total, p, Math.max(1,p-1), Math.min(total,p+1)]) assert.ok(links.includes(n));
+    }
+  }
 });

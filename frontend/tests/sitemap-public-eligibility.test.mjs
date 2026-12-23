@@ -25,3 +25,10 @@ test('a noindex canonical target cannot be restored through an alias',()=>{
  const xml=sitemap({[origin+'/insider/alias']:{canonical:origin+'/insider/empty',reason:'alias'},[origin+'/insider/empty']:{exclude:true,reason:'noindex'}})(origin,[page('/insider/alias')]);
  assert.doesNotMatch(xml,/<loc>/);
 });
+
+test("unverified dates never claim freshness or override a valid lastmod", () => {
+  const xml = sitemap()(origin,[page("/ticker/W","2026-02-30"),page("/ticker/X",""),page("/ticker/Y","2999-01-01"),page("/ticker/Y","2026-07-10")]);
+  assert.equal(xml.match(/<loc>/g).length,3);
+  assert.equal(xml.match(/<lastmod>/g).length,1);
+  assert.match(xml,/<lastmod>2026-07-10<\/lastmod>/);
+});

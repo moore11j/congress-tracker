@@ -58,7 +58,7 @@ const platformFooterLinks = [
   { label: "Leaderboards", href: topStocksUrl },
   { label: "Stock Screener", href: `${appUrl}/screener` },
   { label: "Compare Stocks", href: `${appUrl}/compare/NVDA/MU` },
-  { label: "Research Briefs", href: `${appUrl}/insights` },
+  { label: "Research Briefs", href: "/research" },
   { label: "Pricing", href: pricingUrl },
 ] as const;
 
@@ -392,6 +392,26 @@ export default async function LandingPage() {
           <p className="mt-4 text-xs leading-5 text-slate-500">Free: #1–#5 and optional weekly Top 5 delivery. Premium: more ideas, daily or weekly delivery, Confirmation Score and detailed evidence. Pro: the highest limits and advanced datasets.</p>
         </div>
       </section>
+
+      <nav aria-labelledby="filing-examples" className="border-b border-white/10 px-4 py-10 sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-7xl">
+          <SectionEyebrow>Walnut Markets research</SectionEyebrow>
+          <h2 id="filing-examples" className="mt-3 text-2xl font-semibold text-white">What do the filings actually show?</h2>
+          <ul className="mt-5 grid gap-5 text-sm leading-6 text-slate-300 md:grid-cols-3">
+            <li><a className="font-semibold text-emerald-200 hover:underline" href="/research/who-is-buying-nvidia-stock-in-the-latest-13f-filings">Who added NVIDIA shares?</a>
+              <p>Compare four managers’ reported holdings across the first two quarters of 2026 and see how a filing amendment can change the answer.</p></li>
+            <li><a className="font-semibold text-emerald-200 hover:underline" href="/research/nbis-vs-crwv-ai-neoclouds">How did Nebius and CoreWeave fund expansion?</a>
+              <p>Compare borrowing, spending and customer concentration in their first-quarter 2026 results.</p></li>
+            <li><a className="font-semibold text-emerald-200 hover:underline" href="/research/public-companies-winning-nasa-contracts">Which public companies won NASA contracts?</a>
+              <p>Compare Boeing, Lockheed Martin and Northrop Grumman in the August 2026 records. See how award totals differ from annual revenue.</p></li>
+          </ul>
+          <div className="mt-5 flex flex-wrap gap-x-6 gap-y-3 text-sm font-semibold text-emerald-200">
+            <a className="hover:underline" href="/research">Browse all research briefs →</a>
+            <a className="hover:underline" href={`${appUrl}/explore/stocks`}>Find a company →</a>
+            <a className="hover:underline" href={`${appUrl}/explore/insiders`}>Find an insider’s SEC filings →</a>
+          </div>
+        </div>
+      </nav>
 
       <PortfolioBlueprint appUrl={appUrl} />
 

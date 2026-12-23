@@ -12,7 +12,13 @@ function loadModule(file) {
   const source = fs.readFileSync(path.join(process.cwd(), file), "utf8");
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(js, {
-    exports, console, URL, URLSearchParams, Headers, process: { env: { VERCEL_ENV: "production" } },
+    exports, console, URL, URLSearchParams, Headers, AbortController, setTimeout, clearTimeout, Response,
+    // Exercise the middleware with deterministic public data and no live API.
+    fetch: async url => {
+      const symbol = new URL(url).pathname.match(/^\/api\/tickers\/([^/]+)\/context-bundle$/)?.[1];
+      return Response.json(symbol ? { ticker: { symbol, identity_status: "resolved" } } : { snapshot: null });
+    },
+    process: { env: { VERCEL_ENV: "production" } },
     require(name) {
       if (name.startsWith("@/")) return loadModule(`${name.slice(2)}.ts`);
       if (name.startsWith("./")) return loadModule(path.join(path.dirname(file), `${name.slice(2)}.ts`));
