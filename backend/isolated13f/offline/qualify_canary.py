@@ -33,9 +33,10 @@ def stage(engine):
         return load_staged_identifiers(db,path)
 
 
-def qualify(engine):
-    raw=Path("/packet/transfer.json").read_bytes()
-    require(sha(raw)=="0387825a8411911a58f5a5fae99eb4fb3b55da4f9253ebb090ca2985ff6433a3","Input changed")
+def qualify(engine, *, scale=False):
+    raw=Path("/scope/selected.json" if scale else "/packet/transfer.json").read_bytes()
+    require(sha(raw)==("ac355d7b1958c8fb83bb536669ca8233bd5673cb767d04dc5f8c733cc3569bba" if scale else
+                       "0387825a8411911a58f5a5fae99eb4fb3b55da4f9253ebb090ca2985ff6433a3"),"Input changed")
     data=json.loads(raw)
     ids=[r["doc"] for r in data["rows"]]
     identifiers=stage(engine)
@@ -63,7 +64,8 @@ def qualify(engine):
                 f,g=dict(before["filing"]),dict(after["filing"])
                 a,b=[json.loads(v.pop("raw_metadata_json")) for v in (f,g)]
                 changed=b["_walnut_direct_13f"].get("identifier_evidence",[])
-                print("Staged evidence",after["doc"],len(changed))
+                if not scale:
+                    print("Staged evidence",after["doc"],len(changed))
                 for meta in (a,b):
                     meta["_walnut_direct_13f"].pop("identifier_evidence",None)
                 require(f==g and a==b,"Unexpected filing difference")
@@ -73,7 +75,7 @@ def qualify(engine):
         tx.rollback()
     data["rows"]=fresh
     data["plan"]=plan
-    save("production_input.json",data)
+    save("scale_full.json" if scale else "production_input.json",data)
     print("Requalified",len(identifiers),plan,sha(encode(data)))
 
 

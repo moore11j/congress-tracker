@@ -40,9 +40,18 @@ def attach(spec,ticket,packet,now,rate):
     This function cannot create a ticket, confer approval or contact Fly.
     """
     require(hashlib.sha256(packet).hexdigest()==PIN,"Packet drift")
-    data=json.loads(packet)
+    return _attach(spec,ticket,packet,now,rate,json.loads(packet),PIN,"trial",5,"json")
+
+
+def attach_hundred(spec,ticket,packet,now,rate):
+    """Only the reviewed continuation packet. No authorization or machine creation."""
+    from transfer_wire import WIRE, COUNT, unpack
+    return _attach(spec,ticket,packet,now,rate,unpack(packet),WIRE,"continuation",COUNT,"xz")
+
+
+def _attach(spec,ticket,packet,now,rate,data,digest,phase,count,suffix):
     require(ticket["groups"]==[data["targets"]] and not ticket["pending"] and not ticket["prepared"]
-            and re.fullmatch("w1-four-20-trial-[a-f0-9]{16}",ticket["run"])
+            and re.fullmatch("w1-four-20-"+phase+"-[a-f0-9]{16}",ticket["run"])
             and ticket["start"]<=now<ticket["start"]+120 and 300<ticket["end"]-now
             and ticket["end"]-ticket["start"]<=600,"Invalid first-visit scope or freshness")
     require(math.isfinite(rate) and rate>0 and (ticket["end"]-ticket["start"]+180)*rate/3600<=.012,
@@ -59,7 +68,7 @@ def attach(spec,ticket,packet,now,rate):
             and p["secrets"]==[dict(env_var="DATABASE_URL",name="DATABASE_URL")]
             and p["cmd"]==["/app/worker.py","--run-id",ticket["run"],"--deadline",
                 datetime.fromtimestamp(ticket["end"],timezone.utc).isoformat(),"--expected-parser",PARSER,
-                "--source-wait-seconds","900","--max-batches","1","--limit","5"],"Wrong command")
+                "--source-wait-seconds","900","--max-batches","1","--limit",str(count)],"Wrong command")
     original=c["files"][0]
     raw=base64.b64decode(original["raw_value"],validate=True)
     prior=hashlib.sha256(raw).hexdigest()
@@ -71,10 +80,11 @@ def attach(spec,ticket,packet,now,rate):
     manifest=json.loads(raw)
     require(manifest=={k:ticket[k] for k in ("run","start","end","pending","prepared","groups")},
             "Unrecognized manifest")
-    manifest["transfer_sha256"]=PIN
+    manifest["transfer_sha256"]=digest
     payload=json.dumps(manifest,separators=(",",":")).encode()
-    env["WALNUT_13F_TRANSFER_SHA"]=PIN
+    env["WALNUT_13F_TRANSFER_SHA"]=digest
     env["WALNUT_MANIFEST_SHA"]=c["metadata"]["walnut_worker_sha256"]=hashlib.sha256(payload).hexdigest()
     original["raw_value"]=base64.b64encode(payload).decode()
-    c["files"].append(dict(guest_path="/tmp/walnut-transfer.json",raw_value=base64.b64encode(packet).decode()))
+    c["files"].append(dict(guest_path="/tmp/walnut-transfer."+suffix,raw_value=base64.b64encode(packet).decode()))
+    require(len(json.dumps(obj).encode()) < 1_000_000,"Machine request too large")
     return obj

@@ -64,14 +64,17 @@ def test_resume_runner(pg, monkeypatch, change_guard):
         assert len(set(db.scalars(select(queue.slots.c.receipt_id)))) == 3
 
 
-def test_transfer_cannot_fall_back_to_standard_queue(monkeypatch):
+@pytest.mark.parametrize("phase", ["trial", "continuation"])
+def test_transfer_cannot_fall_back_to_standard_queue(monkeypatch, phase):
     from transfer import PACKET_SHA
-    monkeypatch.setenv("WALNUT_13F_TRANSFER_SHA", PACKET_SHA)
+    from transfer_wire import WIRE
+    monkeypatch.setenv("WALNUT_13F_TRANSFER_SHA", PACKET_SHA if phase == "trial" else WIRE)
     monkeypatch.delenv("WALNUT_13F_CHANGE_GUARD", raising=False)
     with pytest.raises(ValueError, match="explicit pin"):
         load(monkeypatch,[1])
     monkeypatch.setenv("WALNUT_13F_CHANGE_GUARD","1")
-    with pytest.raises(ValueError, match="Outside reviewed"):
+    # A guard alone cannot authorize a manifest without its own digest.
+    with pytest.raises(ValueError, match="explicit pin"):
         load(monkeypatch,[1])
 
 
@@ -127,3 +130,37 @@ def test_compact_evidence_cannot_be_substituted():
                         ((key,"0"*64),{key:raw})):
         with pytest.raises(ValueError):
             receipts.decode(compact,link,groups,expected)
+
+
+@pytest.mark.parametrize("kind", ["truncated", "trailing", "chained", "malformed", "expanded",
+                                  "content", "dictionary", "wire", "size", "scope"])
+def test_transfer_compression(monkeypatch, kind):
+    import lzma
+    import transfer_wire as wire
+
+    raw = b"{}"
+    stream = lzma.compress(raw, preset=1)
+    if kind == "truncated":
+        stream = stream[:-1]
+    elif kind == "trailing":
+        stream += b"x"
+    elif kind == "chained":
+        stream += stream
+    elif kind == "malformed":
+        stream = b"malformed"
+    elif kind == "expanded":
+        monkeypatch.setattr(wire, "MAX_PLAIN", 1)
+    elif kind == "dictionary":
+        stream = lzma.compress(raw, format=lzma.FORMAT_XZ, filters=[
+            dict(id=lzma.FILTER_LZMA2, dict_size=32 << 20)])
+    elif kind == "size":
+        monkeypatch.setattr(wire, "MAX_WIRE", len(stream) - 1)
+    elif kind == "scope":
+        raw = b'{"version":1}'
+        stream = lzma.compress(raw, preset=1)
+    if kind != "wire":
+        monkeypatch.setattr(wire, "WIRE", hashlib.sha256(stream).hexdigest())
+    if kind != "content":
+        monkeypatch.setattr(wire, "PLAIN", hashlib.sha256(raw).hexdigest())
+    with pytest.raises(ValueError):
+        wire.unpack(stream)

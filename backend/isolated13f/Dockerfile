@@ -5,7 +5,7 @@ COPY isolated13f/requirements.txt /worker/requirements.txt
 RUN pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /worker/requirements.txt && pip check
 COPY app ./app
 COPY config ./config
-COPY isolated13f/worker.py isolated13f/transfer.py isolated13f/transfer_receipts.py ./
+COPY isolated13f/worker.py isolated13f/transfer.py isolated13f/transfer_wire.py isolated13f/transfer_receipts.py ./
 COPY isolated13f/offline/common.py isolated13f/offline/packet.py ./
 RUN DATABASE_URL=sqlite:// python -c "import transfer, transfer_receipts"
 RUN DATABASE_URL=sqlite:// python -c "import ast, pathlib; ast.parse(pathlib.Path('worker.py').read_text()); import app.db"

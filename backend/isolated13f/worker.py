@@ -307,7 +307,9 @@ def read_manifest(raw, digest):
         raise ValueError('Preparation bounds')
     if "transfer_sha256" in plan or "WALNUT_13F_TRANSFER_SHA" in os.environ:
         from transfer import PACKET_SHA, payload
-        if (os.getenv("WALNUT_13F_TRANSFER_SHA")!=PACKET_SHA
+        from transfer_wire import WIRE
+        if (plan.get("transfer_sha256") not in (PACKET_SHA, WIRE)
+                or os.getenv("WALNUT_13F_TRANSFER_SHA")!=plan["transfer_sha256"]
                 or os.getenv("WALNUT_13F_CHANGE_GUARD")!="1"):
             raise ValueError("Transfer requires an explicit pin and change guard")
         payload(plan)

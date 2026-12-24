@@ -4,6 +4,7 @@ import os
 from app.services.direct_13f_change_guard import PageGuard
 from app.services.feed_source_control import writer_transaction
 from app.services.institutional_reference import reference_identity
+import transfer_wire as wire
 from packet import validate
 from transfer_receipts import destination, save_group, reduce_report, link, logical_read
 from collections import defaultdict
@@ -37,16 +38,30 @@ def plain(record):
 
 
 def payload(manifest):
-    require(manifest.get("transfer_sha256")==PACKET_SHA and "-trial-" in manifest["run"]
+    digest = manifest.get("transfer_sha256")
+    large = digest == wire.WIRE
+    require((large and "-continuation-" in manifest["run"] or
+             digest == PACKET_SHA and "-trial-" in manifest["run"])
             and not manifest["pending"] and not manifest["prepared"] and len(manifest["groups"])==1
             and 0<manifest["end"]-manifest["start"]<=600,"Outside reviewed transfer")
-    with PACKET.open("rb") as stream:
-        raw=stream.read(1_000_001)
-    require(len(raw)<=1_000_000 and sha(raw)==PACKET_SHA,"Transfer packet digest changed")
-    data=json.loads(raw)
+    if large:
+        with PACKET.with_suffix(".xz").open("rb") as stream:
+            data = wire.unpack(stream.read(wire.MAX_WIRE + 1))
+    else:
+        with PACKET.open("rb") as stream:
+            raw=stream.read(1_000_001)
+        require(len(raw)<=1_000_000 and sha(raw)==PACKET_SHA,"Transfer packet digest changed")
+        data=json.loads(raw)
+        require(data["version"]==1 and len(data["rows"])==5
+                and sum(len(r["positions"]) for r in data["rows"])==216,"Unexpected packet scope")
+    require(data["root"]==ROOT and manifest["groups"]==[data["targets"]],"Unexpected packet scope")
+    if not large:
+        validate_reports(data)
+    return data
+
+
+def validate_reports(data):
     rows=data["rows"]
-    require(data["version"]==1 and data["root"]==ROOT and manifest["groups"]==[data["targets"]]
-            and len(rows)==5 and sum(len(r["positions"]) for r in rows)==216,"Unexpected packet scope")
     for n,(r,(i,size,day)) in enumerate(zip(rows,data["targets"],strict=True)):
         validate(r)
         require((r["ordinal"],r["doc"],r["date"],r["status"],r["created"])==
@@ -72,8 +87,9 @@ def payload(manifest):
 
 
 def ownership(db,data):
-    slots=db.execute(select(queue.slots).order_by(queue.slots.c.plan,queue.slots.c.ordinal).limit(106)).all()
-    require(len(slots)==105 and sha(encode([list(r) for r in slots]))==data["queue"],"Queue ownership drift")
+    count = 110 if data["version"] == 2 else 105
+    slots=db.execute(select(queue.slots).order_by(queue.slots.c.plan,queue.slots.c.ordinal).limit(count+1)).all()
+    require(len(slots)==count and sha(encode([list(r) for r in slots]))==data["queue"],"Queue ownership drift")
 
 
 def source(db,r,size):
@@ -95,6 +111,14 @@ def preflight(db,data,check):
     require(db.scalar(text("""SELECT to_regclass('public.direct_13f_peer_set') IS NOT NULL AND
                        to_regclass('public.direct_13f_peer_receipt') IS NOT NULL""")),"Missing receipt schema")
     ownership(db,data)
+    if data["version"] == 2:
+        require(check("peer_set") is True, "No current permit")
+        stored = db.scalar(text("SELECT members FROM public.direct_13f_peer_set "
+                                "WHERE digest=:d AND octet_length(members) <= 1000000"),
+                           dict(d=wire.COHORT))
+        require(stored and sha(stored.encode()) == wire.COHORT, "Missing or changed peer group")
+        data["groups"] = {wire.COHORT: json.loads(stored)}
+        validate_reports(data)
     token=capture(db)
     stream=db.execute(select(queue.Doc.id,queue.Doc.content_hash,queue.Doc.metadata_json)
         .where(queue.Doc.feed=="sec_13f",queue.Doc.status=="parsed")
@@ -106,6 +130,7 @@ def preflight(db,data,check):
         records.append([i,h,queue._hash(json.loads(m))])
     require(len(records)==token["documents"]==16850 and sha(encode(records))==data["inventory"],"Peer inventory drift")
     for r,(_,size,_) in zip(data["rows"],data["targets"],strict=True):
+        require(check("target") is True, "No current permit")
         source(db,r,size)
         reject_overlap(db,r["filing"])
         confirm_symbols(db,r,json.loads(r["filing"]["raw_metadata_json"]))
@@ -173,7 +198,7 @@ def verify_record(db, row, filing):
     require(stored==row["positions"],"Position payload drift")
 
 
-def _write(db, item, guard, row, size):
+def _write(db, item, guard, row, size, *, existing_group=False):
     require((row["doc"],row["source"],row["metadata"])==item.target and row["created"]
             and row["status"]=="published" and row["date"]<BOUNDARY,"Target mismatch")
     f = row["filing"]
@@ -217,14 +242,23 @@ def _write(db, item, guard, row, size):
                              publish_since=BOUNDARY,status="published",report_json=raw_receipt,
                              updated_at=datetime.now(timezone.utc)))
         db.flush()
-        save_group(db,row)
+        if existing_group:
+            # Never recreate a lost prerequisite. The FK and logical read below
+            # also check the group and full receipt in this transaction.
+            require(db.scalar(text("SELECT digest FROM public.direct_13f_peer_set "
+                                   "WHERE digest=:d FOR SHARE NOWAIT"),
+                              dict(d=row["cohort"])) == wire.COHORT, "Peer group missing")
+        else:
+            save_group(db,row)
         link(db,row)
         logical_read(db,[row])
 
 
 def publish(db,manifest,identifiers,limit,check):
-    require(limit==5 and os.getenv("WALNUT_13F_CHANGE_GUARD")=="1" and
-            os.getenv("WALNUT_13F_TRANSFER_SHA")==PACKET_SHA,"No supervised transfer authorization")
+    digest = manifest.get("transfer_sha256")
+    require((digest == PACKET_SHA and limit == 5 or digest == wire.WIRE and limit == wire.COUNT)
+            and os.getenv("WALNUT_13F_CHANGE_GUARD")=="1" and
+            os.getenv("WALNUT_13F_TRANSFER_SHA")==digest,"No supervised transfer authorization")
     data=payload(manifest)
     require(all(r["report"]["evidence"]["identifiers"]==[d["content_hash"] for d in identifiers]
                 for r in data["rows"]),"Staged identifiers changed")
@@ -235,7 +269,7 @@ def publish(db,manifest,identifiers,limit,check):
     require(not done and len(pending)==limit,"Fresh trial required")
     guard=PageGuard(db,token)
     for item,row,(_,size,_) in zip(pending,data["rows"],data["targets"],strict=True):
-        _write(db,item,guard,row,size)
+        _write(db,item,guard,row,size,existing_group=data["version"] == 2)
     remaining,done=queue._resume(db,plan,identifiers,False,check)
     require(not remaining and done==limit and logical_read(db,data["rows"])["compact"]==limit,
             "Transfer reconciliation failed")
