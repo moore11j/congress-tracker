@@ -125,7 +125,8 @@ def test_cache_db_failure_cannot_be_disguised_as_a_miss(monkeypatch):
         main._ticker_context_bundle_cached_for_segment(db, symbol="HCA", user_segment="canonical", side="all",
             limit=3, lookback_days=365, started_at=0, public_snapshot=True, strict_read=True)
 
-def test_public_preview_real_middleware_with_one_heavy_slot(monkeypatch):
+@pytest.mark.parametrize("other_query", ["?version=2", ""])
+def test_public_preview_real_middleware_with_one_heavy_slot(monkeypatch, other_query):
     import threading
     import time
     import httpx
@@ -150,7 +151,7 @@ def test_public_preview_real_middleware_with_one_heavy_slot(monkeypatch):
             endpoint = "/api/leaderboards/preview?version=2"
             first = asyncio.create_task(client.get(endpoint))
             await asyncio.sleep(.03)
-            second = asyncio.create_task(client.get(endpoint))
+            second = asyncio.create_task(client.get("/api/leaderboards/preview" + other_query))
             a, b = await asyncio.gather(first, second)
             assert a.status_code == b.status_code == 200 and a.json() == b.json()
             assert a.headers["cache-control"] == b.headers["cache-control"] == "no-store"

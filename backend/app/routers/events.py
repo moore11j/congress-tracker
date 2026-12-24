@@ -23,6 +23,7 @@ from app.entitlements import entitlements_for_user
 from app.services.feed_controls import FeedExportRequest, feed_limit, require_feed_pro, render_feed_export
 from app.rate_limit import rate_limit_provider_backed
 from app.models import Event, GovernmentContractAction, InsiderTransaction, InsiderTransactionNormalized, InstitutionalActivityEvent, InstitutionalHolder, InstitutionalPositionChange, Member, MonitoringAlert, Security, TickerMeta, TradeOutcome, Watchlist, WatchlistItem
+from app.services.insider_event_filter import reporting_cik_prefilter
 from app.services.ticker_meta import get_cik_meta, get_ticker_meta, normalize_cik
 from app.schemas import EventOut, EventsDebug, EventsPage, EventsPageDebug
 from app.services.price_lookup import get_close_for_date_or_prior, get_eod_close, get_eod_close_series
@@ -2361,30 +2362,6 @@ def _validated_lookback_days(lookback_days: int, *, allow_week: bool = False) ->
     return lookback_days
 
 
-
-
-def _insider_reporting_cik_prefilter_clause(normalized_cik: str):
-    variants = {normalized_cik}
-    stripped = normalized_cik.lstrip("0")
-    if stripped:
-        variants.add(stripped)
-
-    patterns: list[str] = []
-    for cik in variants:
-        patterns.extend([
-            f'"reporting_cik":"{cik}"',
-            f'"reporting_cik": "{cik}"',
-            f'"reportingCik":"{cik}"',
-            f'"reportingCik": "{cik}"',
-            f'"reportingCIK":"{cik}"',
-            f'"reportingCIK": "{cik}"',
-            f'"rptOwnerCik":"{cik}"',
-            f'"rptOwnerCik": "{cik}"',
-        ])
-
-    return or_(*[Event.payload_json.contains(pattern) for pattern in patterns])
-
-
 def _load_insider_events_for_cik(
     db: Session,
     reporting_cik: str,
@@ -2405,7 +2382,7 @@ def _load_insider_events_for_cik(
         select(Event)
         .where(Event.event_type == "insider_trade")
         .where(Event.ts >= since)
-        .where(_insider_reporting_cik_prefilter_clause(normalized_cik))
+        .where(reporting_cik_prefilter(normalized_cik))
         .order_by(func.coalesce(Event.event_date, Event.ts).desc(), Event.id.desc())
     )
     if not include_non_market_activity:
