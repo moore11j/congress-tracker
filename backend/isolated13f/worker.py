@@ -305,6 +305,12 @@ def read_manifest(raw, digest):
         raise ValueError('Time bound')
     if len(plan['pending'])>25 or sum(r[3] for r in plan['pending'])>8000000 or [r[0] for r in plan['pending']]!=[r[0] for r in plan['prepared']]:
         raise ValueError('Preparation bounds')
+    if "transfer_sha256" in plan or "WALNUT_13F_TRANSFER_SHA" in os.environ:
+        from transfer import PACKET_SHA, payload
+        if (os.getenv("WALNUT_13F_TRANSFER_SHA")!=PACKET_SHA
+                or os.getenv("WALNUT_13F_CHANGE_GUARD")!="1"):
+            raise ValueError("Transfer requires an explicit pin and change guard")
+        payload(plan)
     return plan
 
 PLAN=read_manifest(Path('/tmp/walnut-queue.json').read_bytes(),os.environ['WALNUT_MANIFEST_SHA'])
@@ -449,12 +455,20 @@ def publish_once(limit):
                 # Repeat inside publication ownership, before entering the publisher.
                 verify_sources(db)
                 prepared_proof(db)
+                transfer_mode = "transfer_sha256" in PLAN
                 identifiers = load_staged_identifiers(db, '/app/config/sec_13f_identifiers.json')
                 from app.services.direct_feed_worker import DirectFeedPublication
                 permit().install(db)
                 commits = install_pacing(db, DirectFeedPublication)
                 db.rollback()
-                summary = drain(db,identifiers,limit)
+                if transfer_mode:
+                    from transfer import publish
+                    def check(stage):
+                        check_write_time()
+                        return permit().check()
+                    summary = publication_summary(publish(db, PLAN, identifiers, limit, check))
+                else:
+                    summary = drain(db,identifiers,limit)
                 if summary['processed'] != len(commits) or summary['feed_events']:
                     raise ValueError('Receipt count or event mismatch')
                 summary['commit_gaps']=[round(b-a,6) for a,b in zip(_times,_times[1:])]
@@ -539,6 +553,11 @@ def prepare_once():
                 else:
                     verify_sources(pre)
                     prepared_proof(pre)
+                if "transfer_sha256" in PLAN:
+                    # An approved transfer cannot start an unrelated preparation sweep.
+                    verify_sources(pre)
+                    permit().check()
+                    return {"status":"ok","processed":0,"feed_events":0,"email_deliveries":0}
             def checked_session():
                 permit().check(between=True)
                 session=SessionLocal()

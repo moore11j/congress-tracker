@@ -62,3 +62,68 @@ def test_resume_runner(pg, monkeypatch, change_guard):
         assert committed == [2,3]
         assert list(db.scalars(select(Receipt.document_id).order_by(Receipt.id))) == [1,2,3]
         assert len(set(db.scalars(select(queue.slots.c.receipt_id)))) == 3
+
+
+def test_transfer_cannot_fall_back_to_standard_queue(monkeypatch):
+    from transfer import PACKET_SHA
+    monkeypatch.setenv("WALNUT_13F_TRANSFER_SHA", PACKET_SHA)
+    monkeypatch.delenv("WALNUT_13F_CHANGE_GUARD", raising=False)
+    with pytest.raises(ValueError, match="explicit pin"):
+        load(monkeypatch,[1])
+    monkeypatch.setenv("WALNUT_13F_CHANGE_GUARD","1")
+    with pytest.raises(ValueError, match="Outside reviewed"):
+        load(monkeypatch,[1])
+
+
+def test_transfer_refuses_changed_bytes_and_window(tmp_path,monkeypatch):
+    import transfer
+    file=tmp_path/"proof"
+    file.write_bytes(b"{}")
+    monkeypatch.setattr(transfer,"PACKET",file)
+    plan=dict(transfer_sha256=transfer.PACKET_SHA,run="a-trial-b",pending=[],prepared=[],groups=[[]],start=0,end=600)
+    with pytest.raises(ValueError, match="digest changed"):
+        transfer.payload(plan)
+    with pytest.raises(ValueError, match="Outside reviewed"):
+        transfer.payload(dict(plan,end=601))
+
+
+def test_transfer_migration_requires_correct_database(pg,monkeypatch):
+    import transfer_receipts as receipts
+    from sqlalchemy import text
+    with Session(pg) as db:
+        with pytest.raises(ValueError,match="Wrong transfer destination"):
+            receipts.provision(db)
+        assert db.scalar(text("select to_regclass('public.direct_13f_peer_set')")) is None
+        db.rollback()
+        monkeypatch.setattr(receipts,"DESTINATION","institutional_preparation_test")
+        # Reject the random fixture schema before exercising a transaction in
+        # public on the disposable PostgreSQL test instance.
+        assert db.scalar(text("select current_schema()")).startswith("prep_")
+        with pytest.raises(ValueError,match="Wrong transfer destination"):
+            receipts.provision(db)
+        db.execute(text("SET LOCAL search_path=public"))
+        db.execute(text("CREATE TABLE public.direct_feed_publications(document_id integer primary key)"))
+        receipts.provision(db)
+        assert db.scalar(text("select to_regclass('public.direct_13f_peer_receipt')")) is not None
+        db.rollback()
+        assert db.scalar(text("select to_regclass('public.direct_13f_peer_set')")) is None
+        assert db.scalar(text("select to_regclass('public.direct_13f_peer_receipt')")) is None
+
+
+def test_compact_evidence_cannot_be_substituted():
+    import transfer_receipts as receipts
+    from app.services.direct_feed_store import dumps
+    from common import encode
+    from packet import sha
+    members=["a"*64,"b"*64]
+    raw=encode(members).decode()
+    key=sha(raw.encode())
+    report={"status":"published","evidence":{"comparisons":members}}
+    expected=sha(dumps(report).encode())
+    compact=receipts.reduce_report(dict(report=report,cohort=key))
+    assert receipts.decode(compact,(key,expected),{key:raw},expected)==dumps(report)
+    assert receipts.decode(dumps(report),None,{},expected)==dumps(report)
+    for link,groups in ((None,{}), ((key,expected),{}), ((key,expected),{key:raw+" "}),
+                        ((key,"0"*64),{key:raw})):
+        with pytest.raises(ValueError):
+            receipts.decode(compact,link,groups,expected)

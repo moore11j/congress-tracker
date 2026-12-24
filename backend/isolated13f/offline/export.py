@@ -18,8 +18,8 @@ def plain(record):
                             if c.name not in ("id","filing_id","created_at","updated_at","processed_at")}))
 
 
-def packets(db, data):
-    pending, done = queue._resume(db, data["plan"], [], False, lambda stage: True)
+def packets(db, data, identifiers=()):
+    pending, done = queue._resume(db, data["plan"], identifiers, False, lambda stage: True)
     require(not pending and done == len(data["ids"]), "Unfinished queue")
     slots, Doc, Receipt = queue.slots, queue.Doc, queue.Receipt
     query = (select(slots.c.ordinal, slots.c.proof, Doc, Receipt)
