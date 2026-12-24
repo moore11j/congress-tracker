@@ -872,3 +872,38 @@ def test_contract_http_responses_are_not_retried(monkeypatch):
         with gc.SpendingSession(float("inf")) as client, pytest.raises(requests.HTTPError):
             gc.fetch_award_transaction_history("TEST", client=client)
     assert calls == [gc.USA_SPENDING_TRANSACTIONS_ENDPOINT] * 3
+
+
+def test_large_truncated_first_history_page_shrinks_and_checks_continuity(monkeypatch):
+    from app.ingest import government_contracts as gc
+    import requests
+    import pytest
+    from unittest.mock import Mock
+
+    calls = []
+    monkeypatch.setattr(gc.time_module, "sleep", lambda t: None)
+
+    def page(self, url, **kwargs):
+        params = kwargs["json"]
+        calls.append((params["page"], params["limit"]))
+        if params["limit"] == 5000:
+            raise requests.exceptions.ChunkedEncodingError("IncompleteRead")
+        first = params["page"] == 1
+        response = Mock()
+        response.json.return_value = {
+            "results": [{"id": i} for i in range(125)] if first else [{"id": last}],
+            "page_metadata": {"page": params["page"], "hasNext": first},
+        }
+        return response
+
+    monkeypatch.setattr(requests.Session, "post", page)
+    with gc.SpendingSession(float("inf")) as client:
+        last = 125
+        rows = gc.fetch_award_transaction_history("TEST", client=client)
+        assert [r["id"] for r in rows] == list(range(126))
+        assert calls == [(1, 5000), (1, 125), (2, 125)]
+        last = 1
+        with pytest.raises(ValueError, match="Ambiguous"):
+            gc.fetch_award_transaction_history("TEST", client=client)
+        with pytest.raises(ValueError, match="Incomplete"):
+            gc.fetch_award_transaction_history("TEST", client=client, max_pages=1)
