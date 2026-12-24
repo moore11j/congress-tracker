@@ -27,7 +27,9 @@ async def public_preview(request, call_next):
     # The preview router accepts no caller state or filters. Never retain a
     # completed result or share a dashboard, individual rank or private header.
     loop = asyncio.get_running_loop()
-    key = (loop, request.scope["query_string"])
+    # Both allowed URLs select the same unfiltered public representation.
+    # Keep unknown query strings and all private requests outside this flight.
+    key = loop
     flight = _flights.get(key)
     if flight is not None:
         if flight["waiting"] >= _MAX_WAITERS:
