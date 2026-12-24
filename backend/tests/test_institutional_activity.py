@@ -1982,7 +1982,11 @@ def test_institution_profile_endpoints_are_locked_until_pro(monkeypatch):
             profile = institution_profile("0001234567", _request(tier), db=db)
             assert profile["locked"] is True
             assert profile["availability_status"] == "pro_locked"
-            assert profile["holder_name"] is None
+            # Only the public filing identity is available before the Pro gate.
+            assert profile["holder_name"] == "Blue Ridge Capital"
+            assert profile["latest_report_year"] is None
+            assert profile["latest_report_quarter"] is None
+            assert "origin" not in profile
             assert profile["total_reported_value_usd"] is None
             assert profile["holdings_count"] is None
             assert not profile.get("top_holdings")

@@ -7,6 +7,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.services import institutional_snapshot as holdings_snapshot
 from app.entitlements import current_entitlements, require_feature
 from app.models import InstitutionalHolder, InstitutionalHolderIndustryBreakdown
 from app.rate_limit import rate_limit_provider_backed
@@ -176,7 +177,7 @@ def institutions(
     if is_inactive_logged_out_api_request(request):
         return {"status": "skipped", "items": [], "page": page, "limit": limit, "has_next": False}
     _require_institutional_access(request, db)
-    return list_institutional_holders(db, q=q, sort=sort, direction=direction, page=page, limit=limit)
+    return holdings_snapshot.directory(db, q=q, sort=sort, direction=direction, page=page, limit=limit)
 
 
 @router.get("/institutions/public-index")
@@ -234,7 +235,7 @@ def institution_profile(cik: str, request: Request, db: Session = Depends(get_db
             }
         )
         return payload
-    profile = holder_profile(db, cik)
+    profile = holdings_snapshot.profile(db, cik)
     if profile is None:
         return {
             "status": "no_data",
@@ -269,7 +270,7 @@ def institution_positions(
         return _locked_institution_payload(cik)
     if not _has_institutional_access(request, db):
         return _locked_institution_payload(cik)
-    return positions_for_holder(db, cik, year=year, quarter=quarter, page=page, limit=limit)
+    return holdings_snapshot.positions(db, cik, year=year, quarter=quarter, page=page, limit=limit)
 
 
 @router.get("/institutions/{cik}/holdings")
@@ -289,7 +290,7 @@ def institution_holdings(
         return _locked_institution_payload(cik)
     if not _has_institutional_access(request, db):
         return _locked_institution_payload(cik)
-    return positions_for_holder(db, cik, year=year, quarter=quarter, page=page, limit=limit)
+    return holdings_snapshot.positions(db, cik, year=year, quarter=quarter, page=page, limit=limit)
 
 
 @router.get("/institutions/{cik}/activity")
@@ -325,7 +326,7 @@ def institution_filings(
         return _locked_institution_payload(cik)
     if not _has_institutional_access(request, db):
         return _locked_institution_payload(cik)
-    return filings_for_holder(db, cik, page=page, limit=limit)
+    return holdings_snapshot.filings(db, cik, page=page, limit=limit)
 
 
 @router.get("/institutions/{cik}/performance")
