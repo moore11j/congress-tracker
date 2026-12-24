@@ -44,7 +44,9 @@ class SpendingSession(requests.Session):
         # for a transport failure only. Preserve HTTP errors and rate limits.
         try:
             return super().post(url, **kwargs)
-        except (requests.Timeout, requests.ConnectionError):
+        # Requests raises ChunkedEncodingError for a truncated body even
+        # with Content-Length. Discard that body and retry this exact page.
+        except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError):
             if self.deadline - time_module.time() < 25:
                 raise
             time_module.sleep(2)
