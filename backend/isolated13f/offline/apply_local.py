@@ -21,7 +21,7 @@ from packet import sha
 from export import plain
 
 
-def verify_snapshot(db, expected):
+def verify_snapshot(db, expected, count=16675):
     # Hash every original in bounded read-only chunks before arming the change guard.
     token = capture(db)
     found = []
@@ -35,7 +35,7 @@ def verify_snapshot(db, expected):
         _source_url(meta)
         require(key==meta["key"] and url==meta["url"] and h==actual, "Source revision mismatch")
         found.append([i,h,queue._hash(meta)])
-    require(len(found)==token["documents"]==16675 and sha(encode(found))==expected,"Peer inventory mismatch")
+    require(len(found)==token["documents"]==count and sha(encode(found))==expected,"Peer inventory mismatch")
     verify(db,token)
     db.rollback()
     return token
@@ -96,6 +96,9 @@ def write(db, item, guard, row, compact=False):
         require(doc.feed=="sec_13f" and doc.status=="parsed" and doc.content_hash==row["source"]
                 and doc.source_key==row["accession"] and doc.source_url==f["filing_url"]
                 and queue._hash(json.loads(doc.metadata_json))==row["metadata"],"Source identity drift")
+        require(db.scalar(select(queue.slots.c.plan).where(
+            queue.slots.c.document_id==item.document_id,queue.slots.c.plan!=item.plan).limit(1)) is None,
+            "Another plan owns this filing")
         reject_overlap(db,f)
         confirm_symbols(db,row,meta)
         candidate = activity.InstitutionalFilingCandidate(cik=f["cik"],holder_name=meta.get("name"),
@@ -111,10 +114,12 @@ def write(db, item, guard, row, compact=False):
             db.flush()
             copy_positions(db,filing,[SimpleNamespace(**p) for p in row["positions"]],item.check)
             verify_record(db,row,filing)
-            db.add(queue.Receipt(document_id=item.document_id,source_hash=row["source"],
-                                 metadata_hash=row["metadata"],source_generation=control.generation,
-                                 publish_since=BOUNDARY,status="published",report_json=raw_receipt,
-                                 updated_at=datetime.now(timezone.utc)))
-            db.flush()
-            if compact:
-                link(db,row)
+        # The worker requires receipts in the outer transaction. The writer
+        # commits the filing, receipt, optional link and checkpoint together.
+        db.add(queue.Receipt(document_id=item.document_id,source_hash=row["source"],
+                             metadata_hash=row["metadata"],source_generation=control.generation,
+                             publish_since=BOUNDARY,status="published",report_json=raw_receipt,
+                             updated_at=datetime.now(timezone.utc)))
+        db.flush()
+        if compact:
+            link(db,row)

@@ -13,21 +13,29 @@ from qualified_inputs import AS_OF, ROOT, PIN, pinned, population, selected_rows
 BASE = Path("/bundle")
 
 
-def load(root):
-    proof = pinned(BASE/"qualified.json",root)
+def load(root, *, base=BASE, targets=None):
+    proof = pinned(base/"qualified.json",root)
     require((proof["source"], proof["refs"], proof["generation"], proof["boundary"]) ==
             (ROOT,PIN,1,BOUNDARY), "Wrong source authority")
-    files = {k:pinned(BASE/(k+".json"),proof["files"][k]) for k in ("keys","candidates","cohorts","review")}
+    files = {k:pinned(base/(k+".json"),proof["files"][k]) for k in ("keys","candidates","cohorts","review")}
     original,plan,selected,lookup = population()
     prior = {r["doc"]:r for r in selected_rows(original,plan,selected)}
+    if targets is not None:
+        requested = set(targets)
+        require(len(requested)==len(targets) and list(targets)==[i for i in prior if i in requested],
+                "Unexpected filtered population")
+        prior = {i:prior[i] for i in targets}
+        selected = {i:v for i,v in selected.items() if i in prior}
     require(files["review"] == dict(ids=list(prior),plan=proof["review"]), "Wrong review population")
     decisions = {a["doc"]:a for a in files["candidates"]}
     require(set(decisions)==set(selected), "Unexpected candidate set")
     allowed = [i for i in prior if prior[i]["created"] and (i not in selected or decisions[i]["qualified"])]
+    if targets is not None:
+        require(proof["accepted"]==allowed,"Unresolved projection outcome")
     rows = []
     reports = {}
     for n,page in enumerate(proof["pages"]):
-        with gzip.open(BASE/f"qualified-{n:04d}.gz") as f:
+        with gzip.open(base/f"qualified-{n:04d}.gz") as f:
             raw = f.read(4_000_001)
         require(len(raw)==page["size"]<=4_000_000 and sha(raw)==page["hash"] and
                 0<raw.count(b"\n")==page["rows"]<=25,"Invalid sealed page")

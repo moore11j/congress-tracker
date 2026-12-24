@@ -42,14 +42,16 @@ def prior_candidates(db, rows, selected, lookup):
     return checks
 
 
-def publish(engine, rows, selected, lookup):
+def publish(engine, rows, selected, lookup, *, peers=16675, extra=(), on_snapshot=None):
     ids = list(rows)
     with Session(engine) as db:
         plan = queue.enqueue(db, ids=ids, identifier_documents=[], use_staged_references=False,
                              check=lambda phase: True)
     save("review.json",dict(ids=ids,plan=plan))
     with Session(engine) as db:
-        snapshot = Snapshot(db,ids,16675)
+        snapshot = Snapshot(db,ids+list(extra),peers)
+        if on_snapshot:
+            on_snapshot(db,snapshot)
     with Session(engine) as db:
         checks = prior_candidates(db, rows, selected, lookup)
     for attempt in range(11):
@@ -77,7 +79,7 @@ def publish(engine, rows, selected, lookup):
     return dict(ids=ids,plan=plan), checks
 
 
-def deliver(db, review, rows, selected, checks):
+def deliver(db, review, rows, selected, checks, *, initial_events=0):
     counts = Counter()
     audited = []
     pages = []
@@ -93,6 +95,7 @@ def deliver(db, review, rows, selected, checks):
             pages.append(dict(hash=sha(payload),rows=entries,size=len(payload)))
             entries = 0
             payload.clear()
+    accepted = []
     resolutions = {(c["doc"], c["key"]):c["resolved"] for c in checks}
     for row in packets(db,review):
         i = row["doc"]
@@ -118,6 +121,7 @@ def deliver(db, review, rows, selected, checks):
         if not row["created"]:
             counts[label+"_existing_update"] += 1
             continue
+        accepted.append(i)
         counts[label+"_new"] += 1
         counts["positions"] += len(row["positions"])
         report = json.loads(db.scalar(select(queue.Receipt.report_json).where(queue.Receipt.document_id==i)))
@@ -132,9 +136,9 @@ def deliver(db, review, rows, selected, checks):
         payload.extend(line)
         entries+=1
     flush()
-    for model in (Event, EmailDelivery):
-        require(db.scalar(select(func.count()).select_from(model))==0,"Customer side effects")
-    require(len(audited)==389,"Incomplete identity checks")
+    for model,expected in ((Event,initial_events), (EmailDelivery,0)):
+        require(db.scalar(select(func.count()).select_from(model))==expected,"Customer side effects")
+    require(len(audited)==len(selected),"Incomplete identity checks")
     save("candidates.json",audited)
     save("cohorts.json",cohorts)
     inventory = db.execute(select(queue.Doc.id, queue.Doc.content_hash, queue.Doc.metadata_json)
@@ -143,6 +147,8 @@ def deliver(db, review, rows, selected, checks):
     result = dict(counts=counts,source=ROOT, refs=PIN,generation=1,boundary=BOUNDARY,
                   inventory=root,review=review["plan"], pages=pages,
                   files={k:digest(OUT/(k+".json")) for k in ("keys","candidates","cohorts","review")})
+    if initial_events:
+        result["accepted"] = accepted
     save("qualified.json",result)
     print("Qualified",counts,digest(OUT/"qualified.json"))
 
