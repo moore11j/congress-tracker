@@ -27,7 +27,7 @@ SOURCES = {
 }
 
 
-def references(engine):
+def references(engine, *, destination=False):
     src = sqlite3.connect("file:/tmp/union.db?immutable=1&mode=ro", uri=True)
     with engine.begin() as db:
         for model, table, expected in [(InstitutionalFiling,"filings",1686),
@@ -44,12 +44,14 @@ def references(engine):
             count, last = db.execute(text(f"select count(*),max(id) from {target}")).one()
             require(count == expected, "Reference rows missing")
             db.execute(text(f"select setval(pg_get_serial_sequence('{target}','id'),:last)"), dict(last=last))
-            db.execute(text(f"create index lab_{table}_quarter on {target}(ltrim(cik,'0'),report_year,report_quarter)"))
+            if not destination or table=="positions":
+                db.execute(text(f"create index lab_{table}_quarter on {target}(ltrim(cik,'0'),report_year,report_quarter)"))
             print("Seeded", table, count, last)
         db.execute(text("create index lab_cusip on institutional_positions(cusip, filing_date) "
                         "include (normalized_symbol,filing_id) where normalized_symbol is not null"))
-        db.execute(text("""create index lab_derived on institutional_filings(id)
-                           where raw_metadata_json like '%"reference_evidence"%'"""))
+        if not destination:
+            db.execute(text("""create index lab_derived on institutional_filings(id)
+                               where raw_metadata_json like '%"reference_evidence"%'"""))
     src.close()
 
 

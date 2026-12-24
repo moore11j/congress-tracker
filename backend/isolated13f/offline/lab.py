@@ -64,9 +64,9 @@ class Offline:
     def cpu(self):
         return int(docker("exec", self.id, "cat", "/sys/fs/cgroup/cpu.stat").split()[1])/1e6
 
-    def stage(self, step, *args):
+    def stage(self, step, *args, inputs=()):
         start, cpu = time.monotonic(), self.cpu()
-        paths = []
+        paths = [item for path, name in inputs for item in mount(path, name)]
         if step == "seed":
             for name, path in zip(("originals.gz", "order.json", "union.db"), self.inputs, strict=True):
                 paths.extend(mount(path, name))
