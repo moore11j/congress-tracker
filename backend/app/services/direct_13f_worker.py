@@ -80,6 +80,8 @@ def publish_13f_document(db, document_id, *, identifier_documents, comparison_do
             raise ValueError('Staged filing identity mismatch')
         metadata_hash = hashlib.sha256(dumps(metadata).encode()).hexdigest()
         receipt = db.scalar(select(DirectFeedPublication).where(DirectFeedPublication.document_id == staged.id))
+        if receipt is not None and receipt.status == "snapshot_holdings":
+            raise ValueError("Immutable snapshot receipt requires explicit reconciliation")
         def held(reason, result=None):
             report = result or {'status': 'held', 'reason': reason, 'inserted_filings': 0,
                                 'inserted_positions': 0, 'feed_events': 0}
