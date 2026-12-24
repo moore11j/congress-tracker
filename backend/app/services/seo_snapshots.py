@@ -192,7 +192,7 @@ def normalize_snapshot_key(entity_type: SeoEntityType, entity_key: str) -> str:
         return _normalize_symbol(entity_key)
     if entity_type == "insider":
         return _normalize_cik(entity_key)
-    return _member_slugify(entity_key)
+    return _member_slugify(entity_key.replace("_", " "))
 
 
 def _existing_snapshot_keys(db: Session, entity_type: SeoEntityType) -> set[str]:
@@ -263,6 +263,12 @@ def _ticker_batch_candidates(db: Session, limit: int, *, include_existing: bool)
 
 def _member_batch_candidates(db: Session, limit: int, *, include_existing: bool) -> list[str]:
     existing = set() if include_existing else _existing_snapshot_keys(db, "member")
+    existing_ids = set()
+    if not include_existing:
+        for raw in db.scalars(select(SeoEntitySnapshot.payload_json).where(SeoEntitySnapshot.entity_type == "member")):
+            payload = _member_identity(raw)
+            if payload:
+                existing_ids.add(payload[0])
     rows = db.execute(
         select(
             Member,
@@ -277,6 +283,8 @@ def _member_batch_candidates(db: Session, limit: int, *, include_existing: bool)
     ).all()
     candidates: list[str] = []
     for member, _trade_count, _latest_report_date in rows:
+        if member.bioguide_id in existing_ids:
+            continue
         key = _member_slugify(_member_name(member))
         if not key or key in existing or key in candidates:
             continue
@@ -351,6 +359,13 @@ def _upsert_snapshot(
             generated_at=now,
         )
         db.add(row)
+    return _write_snapshot(db, row, canonical_path=canonical_path, title=title, meta_description=meta_description,
+                           indexable=indexable, payload=payload, data_as_of=data_as_of, now=now)
+
+
+def _write_snapshot(db: Session, row: SeoEntitySnapshot, *, canonical_path: str, title: str,
+                    meta_description: str, indexable: bool, payload: dict[str, Any],
+                    data_as_of: datetime | None, now: datetime) -> dict[str, Any]:
     row.canonical_path = canonical_path
     row.title = title
     row.meta_description = meta_description
@@ -481,24 +496,104 @@ def refresh_member_seo_snapshot(db: Session, slug_or_bioguide: str) -> dict[str,
     key = (slug_or_bioguide or "").strip()
     member = db.execute(select(Member).where(func.lower(Member.bioguide_id) == key.lower())).scalar_one_or_none()
     if member is None:
-        slug = _member_slugify(key)
+        slug = normalize_snapshot_key("member", key)
         members = db.execute(select(Member)).scalars().all()
         member = next((row for row in members if _member_slugify(_member_name(row)) == slug), None)
     if member is None:
         raise ValueError("member not found")
 
-    member_name = _member_name(member)
-    slug = _member_slugify(member_name)
     recent_trades = db.execute(
         select(Transaction)
         .where(Transaction.member_id == member.id)
         .order_by(desc(Transaction.report_date), desc(Transaction.trade_date), desc(Transaction.id))
         .limit(12)
     ).scalars().all()
-    symbols = []
-    for trade in recent_trades:
-        if trade.description:
-            symbols.append(trade.description[:80])
+    return _store_member(db, member, recent_trades)
+
+
+def _member_identity(raw: str) -> tuple[str, str] | None:
+    try:
+        data = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    values = data.get("bioguide_id"), data.get("member_name")
+    return values if all(isinstance(v, str) and v.strip() for v in values) else None
+
+
+def maintain_members(db: Session, limit: int, dry_run: bool) -> list[str]:
+    """Match legacy rows by stable identity, never by a lossy URL conversion."""
+    if limit < 1:
+        raise ValueError("invalid member batch size")
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SET LOCAL statement_timeout = '2s'"))
+        db.execute(text("SET LOCAL lock_timeout = '150ms'"))
+        db.execute(text("SET LOCAL max_parallel_workers_per_gather = 0"))
+    rows = db.scalars(select(SeoEntitySnapshot).where(
+        SeoEntitySnapshot.entity_type == "member").limit(2001)).all()
+    if len(rows) > 2000:
+        raise ValueError("member snapshot inventory exceeds limit")
+    by_id: dict[str, list[SeoEntitySnapshot]] = {}
+    for row in rows:
+        identity = _member_identity(row.payload_json)
+        if identity:
+            by_id.setdefault(identity[0], []).append(row)
+    if not by_id:
+        return []
+    # No member_id index on the disclosure table. Group once and fetch the
+    # selected members' latest trades in one more scan, never one per member.
+    latest = select(Transaction.member_id, func.max(Transaction.report_date).label("reported")).group_by(
+        Transaction.member_id).subquery()
+    candidates = db.execute(select(Member, latest.c.reported).join(
+        latest, Member.id == latest.c.member_id).where(
+        Member.bioguide_id.in_(by_id.keys()), latest.c.reported <= _now().date()
+    ).order_by(latest.c.reported.desc(), Member.id)).all()
+    selected = {}
+    for member, reported in candidates:
+        matches = by_id[member.bioguide_id]
+        if len(matches) != 1:
+            continue
+        row = matches[0]
+        if not row.indexable or _member_identity(row.payload_json) != (member.bioguide_id, _member_name(member)):
+            continue
+        if row.data_as_of and row.data_as_of.date() >= reported:
+            continue
+        selected[member.id] = (member, row, reported)
+        if len(selected) >= min(12, limit):
+            break
+    keys = [row.entity_key for _, row, _ in selected.values()]
+    if dry_run or not keys:
+        return keys
+    ranked = select(Transaction.id, func.row_number().over(
+        partition_by=Transaction.member_id, order_by=(
+            Transaction.report_date.desc(), Transaction.trade_date.desc(), Transaction.id.desc()
+        )).label("pos")).where(Transaction.member_id.in_(selected.keys()),
+                               Transaction.report_date.is_not(None)).subquery()
+    trades: dict[int, list[Transaction]] = {k: [] for k in selected}
+    for trade in db.scalars(select(Transaction).join(ranked, ranked.c.id == Transaction.id).where(
+            ranked.c.pos <= 12).order_by(ranked.c.pos)):
+        trades[trade.member_id].append(trade)
+    # Lock only at the write boundary. A changed or removed record aborts the
+    # entire small batch rather than inserting a replacement or reviving it.
+    prior = {r.id: (r.entity_key, r.updated_at, r.payload_json, r.indexable, r.canonical_path)
+             for _, r, _ in selected.values()}
+    current = db.scalars(select(SeoEntitySnapshot).where(
+        SeoEntitySnapshot.entity_type == "member", SeoEntitySnapshot.id.in_(prior.keys())
+    ).order_by(SeoEntitySnapshot.id).with_for_update().execution_options(populate_existing=True)).all()
+    if prior != {r.id: (r.entity_key, r.updated_at, r.payload_json, r.indexable, r.canonical_path) for r in current}:
+        raise ValueError("member snapshot changed")
+    for member, row, reported in selected.values():
+        recent = trades[member.id]
+        if not recent or recent[0].report_date != reported:
+            raise ValueError("member disclosure changed")
+        _store_member(db, member, recent, existing=row)
+    return keys
+
+
+def _store_member(db: Session, member: Member, recent_trades, *, existing=None) -> dict[str, Any]:
+    member_name = _member_name(member)
+    slug = _member_slugify(member_name)
     data_as_of_date = max((trade.report_date for trade in recent_trades if trade.report_date), default=None)
     data_as_of = datetime.combine(data_as_of_date, datetime.min.time(), tzinfo=timezone.utc) if data_as_of_date else None
     payload = {
@@ -524,17 +619,16 @@ def refresh_member_seo_snapshot(db: Session, slug_or_bioguide: str) -> dict[str,
         ],
         "links": [],
     }
-    return _upsert_snapshot(
-        db,
-        entity_type="member",
-        entity_key=slug,
-        canonical_path=f"/member/{slug}",
+    fields = dict(
         title=f"{member_name} Stock Trades | Walnut Markets",
         meta_description=f"Research {member_name}'s disclosed stock trades, recent activity, traded tickers and public congressional profile in Walnut Markets.",
         indexable=bool(member.bioguide_id and (recent_trades or member_name)),
         payload=payload,
         data_as_of=data_as_of,
     )
+    if existing is not None:
+        return _write_snapshot(db, existing, canonical_path=existing.canonical_path, now=_now(), **fields)
+    return _upsert_snapshot(db, entity_type="member", entity_key=slug, canonical_path=f"/member/{slug}", **fields)
 
 
 def refresh_insider_seo_snapshot(db: Session, reporting_cik: str) -> dict[str, Any]:

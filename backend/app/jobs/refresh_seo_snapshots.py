@@ -109,6 +109,22 @@ def main() -> int:
         raise SystemExit("--entity-key is required unless --batch is set")
     with SessionLocal() as db:
         for entity_type in _requested_entity_types(args.entity_type):
+            if args.batch and args.include_existing and entity_type == "member":
+                from app.services.seo_snapshots import maintain_members
+
+                try:
+                    keys = maintain_members(db, args.limit, args.dry_run)
+                    selected[entity_type] = keys
+                    if not args.dry_run:
+                        db.commit()
+                        refreshed += len(keys)
+                    else:
+                        db.rollback()
+                except Exception:
+                    db.rollback()
+                    logger.exception("member_maintenance_stopped")
+                    return 1
+                continue
             maintenance = _maintenance_limit(db, args, entity_type)
             if maintenance:
                 try:
