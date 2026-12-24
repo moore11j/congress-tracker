@@ -800,3 +800,110 @@ def test_reuse_session_retry_only_transient_reads(monkeypatch):
         with pytest.raises(requests.Timeout):
             client.post(gc.USA_SPENDING_ENDPOINT)
     assert calls == [(5, 15), 2, (5, 15)]
+
+
+def test_truncated_contract_body_replays_only_interrupted_page(monkeypatch):
+    from app.ingest import government_contracts as gc
+    import requests
+    import json
+    from urllib3.exceptions import ProtocolError
+
+    class CutOff:
+        def stream(self, *args, **kwargs):
+            yield b'{"results":[{"id":999}'
+            raise ProtocolError("Connection broken: IncompleteRead")
+
+    pages = []
+    sleeps = []
+    monkeypatch.setattr(gc.time_module, "sleep", sleeps.append)
+
+    def send(self, request, **kwargs):
+        page = json.loads(request.body)["page"]
+        pages.append(page)
+        response = requests.Response()
+        response.status_code = 200
+        if pages == [1, 2]:
+            response.raw = CutOff()
+        else:
+            response._content = json.dumps({"results": [{"id": page}],
+                                            "page_metadata": {"hasNext": page == 1}}).encode()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    with gc.SpendingSession(float("inf")) as client:
+        assert gc.fetch_award_transaction_history("TEST", client=client) == [{"id": 1}, {"id": 2}]
+    assert pages == [1, 2, 2] and sleeps == [2]
+
+
+def test_truncated_contract_body_obeys_deadline_and_retry_limit(monkeypatch):
+    from app.ingest import government_contracts as gc
+    import requests
+    import pytest
+
+    calls = []
+    monkeypatch.setattr(gc.time_module, "sleep", lambda t: calls.append(t))
+
+    def fail(self, url, **kwargs):
+        calls.append("cut")
+        raise requests.exceptions.ChunkedEncodingError("truncated")
+
+    monkeypatch.setattr(requests.Session, "post", fail)
+    for deadline in (float("inf"), gc.time_module.time() + 15):
+        with gc.SpendingSession(deadline) as client, pytest.raises(requests.exceptions.ChunkedEncodingError):
+            gc.fetch_award_transaction_history("TEST", client=client)
+    assert calls == ["cut", 2, "cut", "cut"]
+
+
+def test_contract_http_responses_are_not_retried(monkeypatch):
+    from app.ingest import government_contracts as gc
+    import requests
+    import pytest
+
+    calls = []
+
+    def reject(self, url, **kwargs):
+        calls.append(url)
+        response = requests.Response()
+        response.status_code = status
+        return response
+
+    monkeypatch.setattr(requests.Session, "post", reject)
+    for status in (403, 429, 500):
+        with gc.SpendingSession(float("inf")) as client, pytest.raises(requests.HTTPError):
+            gc.fetch_award_transaction_history("TEST", client=client)
+    assert calls == [gc.USA_SPENDING_TRANSACTIONS_ENDPOINT] * 3
+
+
+def test_large_truncated_first_history_page_shrinks_and_checks_continuity(monkeypatch):
+    from app.ingest import government_contracts as gc
+    import requests
+    import pytest
+    from unittest.mock import Mock
+
+    calls = []
+    monkeypatch.setattr(gc.time_module, "sleep", lambda t: None)
+
+    def page(self, url, **kwargs):
+        params = kwargs["json"]
+        calls.append((params["page"], params["limit"]))
+        if params["limit"] == 5000:
+            raise requests.exceptions.ChunkedEncodingError("IncompleteRead")
+        first = params["page"] == 1
+        response = Mock()
+        response.json.return_value = {
+            "results": [{"id": i} for i in range(125)] if first else [{"id": last}],
+            "page_metadata": {"page": params["page"], "hasNext": first},
+        }
+        return response
+
+    monkeypatch.setattr(requests.Session, "post", page)
+    with gc.SpendingSession(float("inf")) as client:
+        last = 125
+        rows = gc.fetch_award_transaction_history("TEST", client=client)
+        assert [r["id"] for r in rows] == list(range(126))
+        assert calls == [(1, 5000), (1, 125), (2, 125)]
+        last = 1
+        with pytest.raises(ValueError, match="Ambiguous"):
+            gc.fetch_award_transaction_history("TEST", client=client)
+        with pytest.raises(ValueError, match="Incomplete"):
+            gc.fetch_award_transaction_history("TEST", client=client, max_pages=1)

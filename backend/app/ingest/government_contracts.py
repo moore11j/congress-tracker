@@ -30,6 +30,10 @@ class ContractsCheckpoint(PortfolioCheckpoint):
     kind = "contracts_daily_v1"
 
 
+class _ReduceHistoryPage(requests.exceptions.ChunkedEncodingError):
+    """A truncated first history read can use its retry for a smaller page."""
+
+
 class SpendingSession(requests.Session):
     """Reuse TLS connections and put a bound on waiting for each page."""
     def __init__(self, deadline):
@@ -39,14 +43,22 @@ class SpendingSession(requests.Session):
     def post(self, url, **kwargs):
         if time_module.time() >= self.deadline:
             raise ImportDeadline("Contract import budget exhausted")
+        retry_allowed = kwargs.pop("_retry_allowed", True)
         kwargs["timeout"] = (5, 15)
         # Both endpoints are read-only searches. Allow one delayed retry
         # for a transport failure only. Preserve HTTP errors and rate limits.
         try:
             return super().post(url, **kwargs)
-        except (requests.Timeout, requests.ConnectionError):
-            if self.deadline - time_module.time() < 25:
+        # Requests raises ChunkedEncodingError for a truncated body even
+        # with Content-Length. The history reader can shrink the first page.
+        except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as exc:
+            if not retry_allowed or self.deadline - time_module.time() < 25:
                 raise
+            body = kwargs.get("json") or {}
+            if (isinstance(exc, requests.exceptions.ChunkedEncodingError)
+                    and url == USA_SPENDING_TRANSACTIONS_ENDPOINT
+                    and body.get("page") == 1 and body.get("limit", 0) > 125):
+                raise _ReduceHistoryPage() from exc
             time_module.sleep(2)
             return super().post(url, **kwargs)
 
@@ -364,6 +376,8 @@ def fetch_award_transaction_history(
         return []
 
     page = 1
+    reduced = False
+    source_ids = set()
     rows: list[dict[str, Any]] = []
     while page <= max(1, int(max_pages or 1)):
         payload = {
@@ -373,10 +387,34 @@ def fetch_award_transaction_history(
             "sort": "action_date",
             "order": "desc",
         }
-        response = client.post(USA_SPENDING_TRANSACTIONS_ENDPOINT, json=payload, timeout=45)
+        try:
+            options = {"_retry_allowed": False} if reduced and page == 1 else {}
+            response = client.post(USA_SPENDING_TRANSACTIONS_ENDPOINT, json=payload, timeout=45, **options)
+        except _ReduceHistoryPage:
+            # Changing the page size after page one would skip or duplicate
+            # actions. Discard the failed first response and start at offset 0.
+            if (not isinstance(client, SpendingSession) or page != 1 or payload["limit"] <= 125
+                    or client.deadline - time_module.time() < 25):
+                raise
+            time_module.sleep(2)
+            limit = 125
+            reduced = True
+            continue
         response.raise_for_status()
         body = response.json()
         page_rows = body.get("results") if isinstance(body, dict) else None
+        if reduced:
+            meta = body.get("page_metadata") if isinstance(body, dict) else None
+            if (not isinstance(meta, dict) or meta.get("page") != page
+                    or not isinstance(meta.get("hasNext"), bool)
+                    or not isinstance(page_rows, list) or not page_rows or len(page_rows) > limit
+                    or (meta["hasNext"] and (len(page_rows) != limit or page >= max_pages))):
+                raise ValueError("Incomplete reduced USAspending history")
+            for row in page_rows:
+                identity = row.get("id") if isinstance(row, dict) else None
+                if identity is None or identity in source_ids:
+                    raise ValueError("Ambiguous USAspending transaction page")
+                source_ids.add(identity)
         if not isinstance(page_rows, list) or not page_rows:
             break
         rows.extend(row for row in page_rows if isinstance(row, dict))
