@@ -8,7 +8,9 @@ import subprocess
 import time
 import uuid
 
-IMAGE = "registry.fly.io/congress-tracker-api:walnut-13f-c789f37ed93b40e4f9ecdf03d7f7d79310ac8e48"
+WORKER_REPOSITORY = "registry.fly.io/congress-tracker-api"
+WORKER_REVISION = "c789f37ed93b40e4f9ecdf03d7f7d79310ac8e48"
+IMAGE = f"{WORKER_REPOSITORY}:walnut-13f-{WORKER_REVISION}"
 HERE = Path(__file__).resolve().parent
 EXPECTED = {
     IMAGE: "sha256:dbdbc8deb4167f4fa101f41091d0d4797ad11123eedf89acae3e1df007b1163f",
