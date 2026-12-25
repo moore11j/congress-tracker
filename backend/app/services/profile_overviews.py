@@ -56,7 +56,7 @@ GOVERNMENT_CONTRACT_COMPARISON_MIN_PRIOR_ROWS = 500
 
 
 class SummaryBatch:
-    """Keep only tier-independent aggregates for one scheduled pair."""
+    """Cache inputs for one scheduled pair. Render each entitlement separately."""
 
     def __init__(self, rest: Callable[[float], None] | None = None):
         self.as_of = datetime.now(timezone.utc)
@@ -199,8 +199,8 @@ def profiles_summary(
             institutional_period=institutional_period,
             department_events=department_current["contract_count"],
         )),
-        "activity_by_profile_type": _profile_activity_by_month(db, include_institutions=include_institutions),
-        "top_moving_sectors": _top_profile_sector_movers(db, include_institutions=include_institutions),
+        "activity_by_profile_type": _profile_activity_by_month(db, include_institutions=include_institutions, batch=_batch),
+        "top_moving_sectors": _top_profile_sector_movers(db, include_institutions=include_institutions, batch=_batch),
     }
 
 
@@ -263,16 +263,32 @@ def insiders_overview(db: Session, *, period_days: int = 365, sector: str | None
     base = _insider_transaction_filters(since=since.date(), symbols=symbols)
     previous = _insider_transaction_filters(since=(since - timedelta(days=period_days)).date(), before=since.date(), symbols=symbols)
     buy_base = [*base, _insider_side_clause("buy")]
-    sell_base = [*base, _insider_side_clause("sell")]
-    previous_buy = [*previous, _insider_side_clause("buy")]
-    previous_sell = [*previous, _insider_side_clause("sell")]
-
-    total_trades = db.execute(select(func.count()).select_from(InsiderTransactionNormalized).where(*base)).scalar_one()
-    previous_trades = db.execute(select(func.count()).select_from(InsiderTransactionNormalized).where(*previous)).scalar_one()
-    buy_value = _sum_insider_transaction_value(db, buy_base)
-    sell_value = _sum_insider_transaction_value(db, sell_base)
-    active_insiders = _active_insider_count(db, since=since.date(), symbols=symbols)
-    average_trade_size = db.execute(select(func.avg(InsiderTransactionNormalized.value)).where(*base)).scalar_one()
+    tx = InsiderTransactionNormalized
+    owner = func.coalesce(tx.reporting_owner_cik, tx.reporting_owner_name)
+    aggregates = (
+        func.count(),
+        func.sum(tx.value).filter(_insider_side_clause("buy")),
+        func.sum(tx.value).filter(_insider_side_clause("sell")),
+    )
+    total_trades, buy_value, sell_value, active_insiders, average_trade_size = db.execute(
+        select(*aggregates, func.count(func.distinct(owner)), func.avg(tx.value)).where(*base)
+    ).one()
+    previous_trades, previous_buy, previous_sell = db.execute(select(*aggregates).where(*previous)).one()
+    if not active_insiders:
+        active_insiders = _active_insider_count(db, since=since.date(), symbols=symbols)
+    # One narrow, ordered read for all charts. The sector net panel keeps its
+    # original newest-first sample of at most 20,000 rows.
+    chart_rows = db.execute(
+        select(tx.transaction_date, tx.ticker_normalized, tx.ticker_raw, tx.value, tx.reporting_owner_cik,
+               tx.reporting_owner_name, tx.transaction_code, tx.transaction_type_normalized,
+               func.upper(tx.ticker_normalized).label("upper_ticker"))
+        .where(*base).order_by(tx.transaction_date, tx.id)
+    ).all()
+    previous_rows = db.execute(
+        select(tx.ticker_normalized, tx.ticker_raw, tx.value)
+        .where(*previous).order_by(tx.transaction_date, tx.id)
+    ).all()
+    sectors = _sectors(db, [r.ticker_normalized or r.ticker_raw for rows in (chart_rows, previous_rows) for r in rows])
 
     return {
         "status": "ok",
@@ -280,18 +296,18 @@ def insiders_overview(db: Session, *, period_days: int = 365, sector: str | None
         "sector": sector_value or "all",
         "summary": [
             _metric("Open-Market Trades", total_trades, previous_trades),
-            _metric("Buy Value", buy_value, _sum_insider_transaction_value(db, previous_buy), "currency"),
-            _metric("Sell Value", sell_value, _sum_insider_transaction_value(db, previous_sell), "currency"),
+            _metric("Buy Value", _float_or_int(buy_value), _float_or_int(previous_buy), "currency"),
+            _metric("Sell Value", _float_or_int(sell_value), _float_or_int(previous_sell), "currency"),
             _metric("Active Insiders", active_insiders, None),
             _metric("Average Trade Size", average_trade_size, None, "currency"),
         ],
         "top_insiders": _top_insiders(db, base, limit=5),
         "most_traded_stocks": _most_traded_insider_stocks(db, base, limit=5),
-        "monthly_activity": _insider_monthly_activity(db, base),
-        "sector_activity": _insider_sector_activity(db, base),
-        "sector_net_activity": _insider_sector_net_activity(db, base),
+        "monthly_activity": _insider_monthly_activity(chart_rows),
+        "sector_activity": _insider_sector_activity(chart_rows, sectors),
+        "sector_net_activity": _insider_sector_net_activity(reversed(chart_rows[-20000:]), sectors),
         "role_mix": _insider_role_mix(db, base),
-        "top_moving_sectors": _insider_top_moving_sectors(db, base, previous),
+        "top_moving_sectors": _insider_top_moving_sectors(chart_rows, previous_rows, sectors),
         "recent_purchases": _recent_insider_transactions(db, buy_base, limit=8),
         "recent_notable_trades": _recent_insider_transactions(db, base, limit=8),
         "largest_buys": _largest_insider_transactions(db, buy_base, limit=8),
@@ -832,7 +848,7 @@ def _monthly_congress_trade_trend(db: Session) -> list[dict[str, Any]]:
     start = datetime.combine(months[0], datetime.min.time(), tzinfo=timezone.utc)
     end = datetime.combine(_add_months(months[-1], 1), datetime.min.time(), tzinfo=timezone.utc)
     rows = db.execute(
-        select(func.extract("year", Event.ts), func.extract("month", Event.ts), func.count(Event.id))
+        select(func.extract("year", Event.ts), func.extract("month", Event.ts), func.count())
         .where(Event.event_type == "congress_trade", Event.ts >= start, Event.ts < end)
         .group_by(func.extract("year", Event.ts), func.extract("month", Event.ts))
     ).all()
@@ -919,19 +935,16 @@ def _congress_profile_period_metrics(db: Session, *, since: date, before: date) 
         since=datetime.combine(since, datetime.min.time(), tzinfo=timezone.utc),
         before=datetime.combine(before, datetime.min.time(), tzinfo=timezone.utc),
     )
-    return {
-        "trades": int(db.execute(select(func.count(Event.id)).where(*clauses)).scalar_one() or 0),
-        "active_members": int(db.execute(select(func.count(func.distinct(_congress_member_identity()))).where(*clauses, _congress_member_identity().is_not(None))).scalar_one() or 0),
-    }
+    trades, owners = db.execute(select(func.count(), func.count(func.distinct(_congress_member_identity())))
+                                .where(*clauses)).one()
+    return {"trades": int(trades), "active_members": int(owners)}
 
 
 def _insider_profile_period_metrics(db: Session, *, since: date, before: date) -> dict[str, int]:
     clauses = _insider_transaction_filters(since=since, before=before)
     owner_key = func.coalesce(InsiderTransactionNormalized.reporting_owner_cik, InsiderTransactionNormalized.reporting_owner_name)
-    return {
-        "trades": int(db.execute(select(func.count(InsiderTransactionNormalized.id)).where(*clauses)).scalar_one() or 0),
-        "active_insiders": int(db.execute(select(func.count(func.distinct(owner_key))).where(*clauses, owner_key.is_not(None))).scalar_one() or 0),
-    }
+    trades, owners = db.execute(select(func.count(), func.count(func.distinct(owner_key))).where(*clauses)).one()
+    return {"trades": int(trades), "active_insiders": int(owners)}
 
 
 def _institutional_profile_period_metrics(db: Session) -> tuple[dict[str, int | float | None], dict[str, int | float | None], str, tuple[int, int] | None]:
@@ -973,13 +986,13 @@ def _institutional_profile_period_metrics(db: Session) -> tuple[dict[str, int | 
     return period_values(period), previous_values, comparison, period
 
 
-def _profile_activity_by_month(db: Session, *, include_institutions: bool) -> list[dict[str, Any]]:
+def _profile_activity_by_month(db: Session, *, include_institutions: bool, batch: SummaryBatch | None = None) -> list[dict[str, Any]]:
     current_month = date.today().replace(day=1)
     start_month = _add_months(current_month, -11)
     start = datetime.combine(start_month, datetime.min.time(), tzinfo=timezone.utc)
     end = _add_months(current_month, 1)
     event_types = ["congress_trade", "insider_trade", "government_contract"]
-    if include_institutions:
+    if include_institutions or batch is not None:
         event_types.extend(value for value in PROFILE_ACTIVITY_TYPES if value not in event_types)
     kind = case(
         (Event.event_type == "congress_trade", "Congress"),
@@ -987,12 +1000,17 @@ def _profile_activity_by_month(db: Session, *, include_institutions: bool) -> li
         (Event.event_type == "government_contract", "Department"),
         else_="Institution",
     )
-    rows = db.execute(
-        select(func.extract("year", Event.ts), func.extract("month", Event.ts), kind, func.count(Event.id))
-        .where(Event.event_type.in_(event_types), Event.ts >= start, Event.ts < datetime.combine(end, datetime.min.time(), tzinfo=timezone.utc))
-        .group_by(func.extract("year", Event.ts), func.extract("month", Event.ts), kind)
-    ).all()
-    counts = {(int(year), int(month), str(profile_type)): int(total or 0) for year, month, profile_type, total in rows}
+    # The (event_type, ts) index covers count(*) but not the primary key.
+    def monthly_counts():
+        rows = db.execute(
+            select(func.extract("year", Event.ts), func.extract("month", Event.ts), kind, func.count())
+            .where(Event.event_type.in_(event_types), Event.ts >= start,
+                   Event.ts < datetime.combine(end, datetime.min.time(), tzinfo=timezone.utc))
+            .group_by(func.extract("year", Event.ts), func.extract("month", Event.ts), kind)
+        )
+        return {(int(y), int(m), str(k)): int(n) for y, m, k, n in rows}
+
+    counts = batch.read("monthly_counts", monthly_counts) if batch else monthly_counts()
     result: list[dict[str, Any]] = []
     for offset in range(12):
         month = _add_months(start_month, offset)
@@ -1000,7 +1018,7 @@ def _profile_activity_by_month(db: Session, *, include_institutions: bool) -> li
             "period": month.strftime("%b %y"),
             "Congress": counts.get((month.year, month.month, "Congress"), 0),
             "Insider": counts.get((month.year, month.month, "Insider"), 0),
-            "Institution": counts.get((month.year, month.month, "Institution"), 0),
+            "Institution": counts.get((month.year, month.month, "Institution"), 0) if include_institutions else 0,
             "Department": counts.get((month.year, month.month, "Department"), 0),
         })
     return result
@@ -1039,7 +1057,7 @@ def _institutional_activity_count(db: Session, period: tuple[int, int] | None) -
         return changes
     return int(
         db.execute(
-            select(func.count(InstitutionalPosition.id)).where(
+            select(func.count()).where(
                 InstitutionalPosition.report_year == year,
                 InstitutionalPosition.report_quarter == quarter,
             )
@@ -1048,24 +1066,31 @@ def _institutional_activity_count(db: Session, period: tuple[int, int] | None) -
     )
 
 
-def _top_profile_sector_movers(db: Session, *, include_institutions: bool, limit: int = 8) -> list[dict[str, Any]]:
-    today = datetime.now(timezone.utc)
+def _top_profile_sector_movers(db: Session, *, include_institutions: bool, limit: int = 8, batch: SummaryBatch | None = None) -> list[dict[str, Any]]:
+    today = batch.as_of if batch else datetime.now(timezone.utc)
     current_since = today - timedelta(days=365)
     previous_since = current_since - timedelta(days=365)
     event_types = ["congress_trade", "insider_trade", "government_contract"]
-    if include_institutions:
+    if include_institutions or batch is not None:
         event_types.extend(value for value in PROFILE_ACTIVITY_TYPES if value not in event_types)
     symbol = func.upper(Event.symbol)
     current_count = func.sum(case((Event.ts >= current_since, 1), else_=0))
-    rows = db.execute(
-        select(Event.event_type, symbol, current_count, func.count(Event.id))
-        .where(Event.event_type.in_(event_types), Event.symbol.is_not(None), Event.ts >= previous_since)
-        .group_by(Event.event_type, symbol)
-    ).all()
-    sector_by_symbol = _sectors(db, [row[1] for row in rows])
+    def sector_counts():
+        rows = db.execute(
+            select(Event.event_type, symbol, current_count, func.count())
+            .where(Event.event_type.in_(event_types), Event.symbol.is_not(None), Event.ts >= previous_since)
+            .group_by(Event.event_type, symbol)
+        ).all()
+        sectors = _sectors(db, [row[1] for row in rows])
+        return [(kind, _normalize_sector_label(sectors.get(ticker)), int(current), int(total))
+                for kind, ticker, current, total in rows]
+
+    counts = batch.read("sector_counts", sector_counts) if batch else sector_counts()
     buckets: dict[str, dict[str, Any]] = defaultdict(lambda: {"current": 0, "previous": 0, "profiles": defaultdict(int)})
-    for event_type, ticker, current, total in rows:
-        sector = _normalize_sector_label(sector_by_symbol.get(ticker))
+    for event_type, sector, current, total in counts:
+        # Filter before computing totals, movement, ranking or truncation.
+        if not include_institutions and event_type not in ("congress_trade", "insider_trade", "government_contract"):
+            continue
         if not sector:
             continue
         current_value = int(current or 0)
@@ -1431,15 +1456,10 @@ def _most_traded_insider_stocks(db: Session, clauses: list[Any], *, limit: int =
     ]
 
 
-def _insider_sector_activity(db: Session, clauses: list[Any]) -> list[dict[str, Any]]:
-    rows = db.execute(
-        select(InsiderTransactionNormalized.transaction_date, func.upper(InsiderTransactionNormalized.ticker_normalized), InsiderTransactionNormalized.value)
-        .where(*clauses, InsiderTransactionNormalized.ticker_normalized.is_not(None))
-        .order_by(InsiderTransactionNormalized.transaction_date.asc())
-    ).all()
-    sector_by_symbol = _sectors(db, [row[1] for row in rows])
+def _insider_sector_activity(rows, sector_by_symbol: dict) -> list[dict[str, Any]]:
     buckets: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for transaction_date, symbol, value in rows:
+    for row in rows:
+        transaction_date, symbol, value = row.transaction_date, row.upper_ticker, row.value
         sector = sector_by_symbol.get(symbol)
         if not sector:
             continue
@@ -1447,15 +1467,10 @@ def _insider_sector_activity(db: Session, clauses: list[Any]) -> list[dict[str, 
     return _allocation_payload(buckets)
 
 
-def _insider_monthly_activity(db: Session, clauses: list[Any]) -> list[dict[str, Any]]:
+def _insider_monthly_activity(rows) -> list[dict[str, Any]]:
     now = datetime.now(timezone.utc)
     months = [_add_months(date(now.year, now.month, 1), offset) for offset in range(-11, 1)]
     buckets: dict[date, dict[str, Any]] = {month: {"buy": 0.0, "sell": 0.0, "trades": 0.0, "value": 0.0, "insiders": set()} for month in months}
-    rows = db.execute(
-        select(InsiderTransactionNormalized)
-        .where(*clauses)
-        .order_by(InsiderTransactionNormalized.transaction_date.asc(), InsiderTransactionNormalized.id.asc())
-    ).scalars().all()
     for row in rows:
         if not isinstance(row.transaction_date, date):
             continue
@@ -1483,14 +1498,7 @@ def _insider_monthly_activity(db: Session, clauses: list[Any]) -> list[dict[str,
     ]
 
 
-def _insider_sector_net_activity(db: Session, clauses: list[Any]) -> list[dict[str, Any]]:
-    rows = db.execute(
-        select(InsiderTransactionNormalized)
-        .where(*clauses, InsiderTransactionNormalized.ticker_normalized.is_not(None))
-        .order_by(InsiderTransactionNormalized.transaction_date.desc(), InsiderTransactionNormalized.id.desc())
-        .limit(20000)
-    ).scalars().all()
-    sector_by_symbol = _sectors(db, [row.ticker_normalized or row.ticker_raw for row in rows])
+def _insider_sector_net_activity(rows, sector_by_symbol: dict) -> list[dict[str, Any]]:
     buckets: dict[str, dict[str, float]] = defaultdict(lambda: {"buy": 0.0, "sell": 0.0, "trades": 0.0})
     for row in rows:
         symbol = normalize_symbol(row.ticker_normalized or row.ticker_raw)
@@ -1537,18 +1545,7 @@ def _insider_role_mix(db: Session, clauses: list[Any]) -> list[dict[str, Any]]:
     return sorted(payload, key=lambda row: row["value"], reverse=True)
 
 
-def _insider_top_moving_sectors(db: Session, current_clauses: list[Any], previous_clauses: list[Any], *, limit: int = 6) -> list[dict[str, Any]]:
-    current_rows = db.execute(
-        select(InsiderTransactionNormalized)
-        .where(*current_clauses, InsiderTransactionNormalized.ticker_normalized.is_not(None))
-        .order_by(InsiderTransactionNormalized.transaction_date.asc(), InsiderTransactionNormalized.id.asc())
-    ).scalars().all()
-    previous_rows = db.execute(
-        select(InsiderTransactionNormalized)
-        .where(*previous_clauses, InsiderTransactionNormalized.ticker_normalized.is_not(None))
-        .order_by(InsiderTransactionNormalized.transaction_date.asc(), InsiderTransactionNormalized.id.asc())
-    ).scalars().all()
-    sector_by_symbol = _sectors(db, [row.ticker_normalized or row.ticker_raw for row in [*current_rows, *previous_rows]])
+def _insider_top_moving_sectors(current_rows, previous_rows, sector_by_symbol: dict, *, limit: int = 6) -> list[dict[str, Any]]:
     buckets: dict[str, dict[str, Any]] = defaultdict(lambda: {"buy": 0.0, "sell": 0.0, "previous_activity": 0.0, "trades": 0, "trend": defaultdict(float)})
     for row in current_rows:
         symbol = normalize_symbol(row.ticker_normalized or row.ticker_raw)
@@ -1777,7 +1774,7 @@ def _previous_institutional_period_with_data(db: Session, year: int, quarter: in
     """Use an available prior filing period for per-institution table comparisons."""
     previous = _previous_quarter(year, quarter)
     count = db.execute(
-        select(func.count(InstitutionalPosition.id)).where(
+        select(func.count()).where(
             InstitutionalPosition.report_year == previous[0],
             InstitutionalPosition.report_quarter == previous[1],
         )
@@ -1803,7 +1800,7 @@ def _top_institutions(db: Session, year: int, quarter: int, *, previous_period: 
             InstitutionalPosition.cik,
             func.max(InstitutionalHolder.holder_name),
             func.sum(InstitutionalPosition.value_usd),
-            func.count(InstitutionalPosition.id),
+            func.count(),
         )
         .outerjoin(InstitutionalHolder, InstitutionalHolder.cik == InstitutionalPosition.cik)
         .where(InstitutionalPosition.report_year == year, InstitutionalPosition.report_quarter == quarter)
@@ -2055,7 +2052,7 @@ def _institutional_activity(db: Session, available_periods, current, previous):
         select(
             InstitutionalPosition.report_year,
             InstitutionalPosition.report_quarter,
-            func.count(InstitutionalPosition.id),
+            func.count(),
             func.count(func.distinct(InstitutionalPosition.cik)),
             func.sum(InstitutionalPosition.value_usd),
         )

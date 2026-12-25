@@ -202,3 +202,29 @@ def test_new_collection_cannot_restore_older_or_conflicting_snapshot(bundle,dama
             collector.stage_bundle(db,bundle,now=NOW)
         assert db.scalar(select(func.count()).select_from(DirectFeedRevision))==before
     engine.dispose()
+
+
+
+@pytest.mark.parametrize("chamber", ["house", "unknown", "senate"])
+def test_only_verified_senate_rows_consume_retained_evidence_budget(bundle, tmp_path, monkeypatch, chamber):
+    expected = collector.decode_bundle(bundle)
+    table = "political_trades"
+    key = next(path for path in bundle["files"] if table in path)
+    source = tmp_path / "mixed.json"
+    records = deepcopy(SNAPSHOT["trades"])
+    records.append({**records[0], "chamber": chamber, "assetDescription": "z" * 180000})
+    source.write_text(json.dumps(records))
+    target = tmp_path / "mixed.parquet"
+    with duckdb.connect(":memory:") as db:
+        db.read_json(str(source)).write_parquet(str(target))
+    raw = target.read_bytes()
+    bundle["files"][key] = raw
+    edit_manifest(bundle, lambda doc: doc["tables"][table]["manifests"][0]["files"][0].update(
+        size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+    monkeypatch.setattr(collector, "MAX_TOTAL", 150000)
+    if chamber == "house":
+        assert collector.decode_bundle(bundle) == expected
+    else:
+        message = "Unknown disclosure chamber" if chamber == "unknown" else "Decoded byte budget"
+        with pytest.raises(ValueError, match=message):
+            collector.decode_bundle(bundle)

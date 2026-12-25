@@ -102,3 +102,14 @@ def test_wrong_day_index_remains_error_after_holiday(db):
     assert result["status"] == "partial"
     assert all("unexpected filing date" in e["error"] for e in result["errors"])
     assert db.scalar(select(func.count()).select_from(DirectFeedDocument)) == 0
+
+
+def test_special_christmas_eve_notice_preserves_prior_day_and_reopening(db):
+    from app.services.sec_index_calendar import DECEMBER_NOTICE
+    client = Denied()
+    receipt = collect(db, client, "2026-12-23", "2026-12-28")
+    assert [url.split("/")[-1] for url in client.calls] == ["master.20261223.idx", "master.20261228.idx"]
+    calendar = receipt["sec_index_calendar"]
+    assert [item["date"] for item in calendar["closed_days"]] == ["2026-12-24", "2026-12-25"]
+    assert calendar["closed_days"][0]["source_url"] == DECEMBER_NOTICE
+    assert receipt["status"] == "partial"  # Open-day source errors remain visible.

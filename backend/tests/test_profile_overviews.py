@@ -1117,7 +1117,13 @@ def test_batch_matches_independent_tiers_without_sharing_access(first_pro):
     together = [render(tier, pair) for tier in tiers]
     assert together == standalone
     assert len(reads) < baseline * 0.8
+    scans = [sql.lower() for sql in reads if "from events" in sql.lower() and "group by" in sql.lower()]
+    assert len([sql for sql in scans if "group by events.event_type, upper(events.symbol)" in sql]) == 1
+    assert len([sql for sql in scans if "case" in sql and "strftime" in sql]) == 1
     for tier, payload in zip(tiers, together):
+        assert sum(row["Institution"] for row in payload["activity_by_profile_type"]) == int(tier)
+        technology = next(row for row in payload["top_moving_sectors"] if row["sector"] == "Technology")
+        assert technology["current_value"] == 1 + int(tier)
         assert ("Restricted Test Institution" in json.dumps(payload, default=str)) == tier
         assert next(c for c in payload["cards"] if c["kind"] == "institutions")["locked"] == (not tier)
     together[0]["activity_mix"][0]["value"] = -99
