@@ -310,15 +310,16 @@ export type ProfileSectorPeriod = {
 };
 
 export type InstitutionalActivityPeriod = {
+  matched_portfolio_value?: number;
   period: string;
-  position_increase_value: number;
-  position_decrease_value: number;
-  position_increase_count?: number;
-  position_decrease_count?: number;
-  net_value_change?: number;
+  position_increase_value: number | null;
+  position_decrease_value: number | null;
+  position_increase_count?: number | null;
+  position_decrease_count?: number | null;
+  net_value_change?: number | null;
   total_positions: number;
-  tracked_institutions?: number;
-  portfolio_value?: number;
+  tracked_institutions?: number | null;
+  portfolio_value?: number | null;
 };
 
 export type CongressOverviewResponse = {
@@ -374,6 +375,12 @@ export type InstitutionsOverviewResponse = {
   latest_available_institution_count?: number | null;
   latest_available_reference_institution_count?: number | null;
   latest_available_coverage_pct?: number | null;
+  matched_institutions?: number;
+  matched_coverage_pct?: number;
+  mapped_comparison_institutions?: number;
+  previous_value_coverage_pct?: number;
+  snapshot_institutions?: number;
+  holdings_as_of?: string;
   latest_available_is_comparable?: boolean;
   sector_mapping_coverage_pct?: number | null;
   previous_sector_mapping_coverage_pct?: number | null;

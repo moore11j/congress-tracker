@@ -1,0 +1,10 @@
+# Overlay the reviewed private report on the exact CI-qualified API image.
+# The build context contains only report.json and this recipe.
+ARG API_IMAGE
+FROM ${API_IMAGE}
+ARG REPORT_SHA256
+COPY --chmod=0444 report.json /opt/walnut/dashboard/${REPORT_SHA256}.json
+RUN test "${#REPORT_SHA256}" = 64 && \
+    echo "${REPORT_SHA256}  /opt/walnut/dashboard/${REPORT_SHA256}.json" | sha256sum --check --strict - && \
+    chmod 0555 /opt/walnut/dashboard
+ENV WALNUT_13F_DASHBOARD_SHA256=${REPORT_SHA256}
