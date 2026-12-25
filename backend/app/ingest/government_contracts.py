@@ -367,7 +367,7 @@ def fetch_award_transaction_history(
     award_id: str,
     *,
     limit: int = 5000,
-    max_pages: int = 10,
+    max_pages: int | None = None,
     verbose: bool = False,
     client=requests,
 ) -> list[dict[str, Any]]:
@@ -376,10 +376,11 @@ def fetch_award_transaction_history(
         return []
 
     page = 1
+    page_cap = 10 if max_pages is None else max(1, int(max_pages or 1))
     reduced = False
     source_ids = set()
     rows: list[dict[str, Any]] = []
-    while page <= max(1, int(max_pages or 1)):
+    while page <= page_cap:
         payload = {
             "award_id": cleaned_award_id,
             "page": page,
@@ -397,7 +398,11 @@ def fetch_award_transaction_history(
                     or client.deadline - time_module.time() < 25):
                 raise
             time_module.sleep(2)
+            # The default fallback must cover one full 5,000-row response.
+            # Keep explicit page limits and the shared session deadline.
             limit = 125
+            if max_pages is None:
+                page_cap = 5000 // limit
             reduced = True
             continue
         response.raise_for_status()
@@ -408,7 +413,7 @@ def fetch_award_transaction_history(
             if (not isinstance(meta, dict) or meta.get("page") != page
                     or not isinstance(meta.get("hasNext"), bool)
                     or not isinstance(page_rows, list) or not page_rows or len(page_rows) > limit
-                    or (meta["hasNext"] and (len(page_rows) != limit or page >= max_pages))):
+                    or (meta["hasNext"] and (len(page_rows) != limit or page >= page_cap))):
                 raise ValueError("Incomplete reduced USAspending history")
             for row in page_rows:
                 identity = row.get("id") if isinstance(row, dict) else None
