@@ -468,6 +468,38 @@ def materialize_cached_outcome_horizons(db: Session, *, as_of: date) -> dict[str
     return {"entries_checked": len(due_entries), "observations_created": created}
 
 
+def observation_review(entry, row):
+    """Read-time audit. A hold never changes the source ledger or rebases by guesswork."""
+    import math
+
+    expected = entry.entry_session_date + timedelta(days=row.horizon_days)
+    if row.target_date != expected or entry.entry_session_date != executable_session(entry.qualifying_event_at):
+        return "entry_or_target_conflict"
+    while not is_market_trading_day(expected):
+        expected += timedelta(days=1)
+    if row.security_session_date != expected or row.benchmark_session_date != expected:
+        return "session_conflict"
+    if entry.adjustment_type != "split_adjusted_price_return" or row.adjustment_type != entry.adjustment_type:
+        return "adjustment_basis_conflict"
+    for start, end, recorded in (
+        (entry.entry_price, row.security_price, row.security_return_pct),
+        (entry.benchmark_entry_price, row.benchmark_price, row.benchmark_return_pct),
+    ):
+        if not all(isinstance(x, (int, float)) and math.isfinite(x) for x in (start, end, recorded)):
+            return "invalid_price"
+        if min(start, end) <= 0 or abs((end/start - 1)*100 - recorded) > .0051:
+            return "price_return_conflict"
+        # Screen both directions, even for the same provider. A later split
+        # can change only one cached leg even outside the measurement window.
+        if max(start, end) / min(start, end) >= 6:
+            return "price_scale_review"
+    if not math.isfinite(row.excess_return_pct) or abs(
+        row.security_return_pct - row.benchmark_return_pct - row.excess_return_pct
+    ) > .0051:
+        return "benchmark_conflict"
+    return None
+
+
 def canonical_outcome_payload(
     entry: OutcomeEntry,
     observations: list[OutcomeHorizonObservation],
@@ -489,6 +521,11 @@ def canonical_outcome_payload(
                 "horizon_days": days,
                 "target_date": target.isoformat(),
             }
+            continue
+        reason = observation_review(entry, row)
+        if reason:
+            payload[f"{days}D"] = dict(status="under_review", horizon_days=days,
+                                       target_date=target.isoformat(), review_reason=reason)
             continue
         payload[f"{days}D"] = {
             "status": "matured",
@@ -517,6 +554,8 @@ def canonical_price_path(db: Session, snapshot_id: int, *, horizon_days: int = 3
             OutcomeHorizonObservation.horizon_days == bounded_horizon,
         )
     ).scalar_one_or_none()
+    if observation is not None and observation_review(entry, observation):
+        return None
     end_day = observation.security_session_date if observation is not None else entry.entry_session_date + timedelta(days=bounded_horizon)
     security_rows = db.execute(
         select(PriceCache)

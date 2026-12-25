@@ -24,7 +24,7 @@ def stage(db, work, cat, active, native):
     work.executescript("""
         pragma cache_size=-32768;
         pragma temp_store=file;
-        create table positions(q int, c text, k text, s text, n real, v integer, issuer text);
+        create table archive(q int, c text, k text, s text, n real, v integer, issuer text);
     """)
     names = {c.zfill(10): institution_display_name(name) for c, name in
              db.execute(select(InstitutionalHolder.cik, InstitutionalHolder.holder_name))}
@@ -32,18 +32,19 @@ def stage(db, work, cat, active, native):
     native_ids = {f.id: key for key, f in native.items()}
     for (c, q), f in native.items():
         managers[c, q] = (names.get(c) or c, str(f.filing_date), False)
-    docs = {f.doc: f for f in active if f.year == 2026 and f.quarter in (2, 3)}
+    docs = {f.doc: f for f in active if -5 <= (f.year - 2026) * 4 + f.quarter <= 3}
     for f in docs.values():
-        key = (f.cik.zfill(10), f.quarter)
+        key = (f.cik.zfill(10), (f.year - 2026) * 4 + f.quarter)
         require(key not in managers, "Duplicate manager quarter")
         managers[key] = (cat.names[f.doc], f.day, True)
     counts = Counter()
 
     def source():
-        stmt = select(Position.filing_id, Position.cik, Position.report_quarter, Position.cusip,
+        stmt = select(Position.filing_id, Position.cik, (Position.report_year - 2026) * 4 + Position.report_quarter, Position.cusip,
                       Position.normalized_symbol, Position.shares, Position.value_usd,
                       Position.put_call, Position.issuer_name).where(
-            Position.report_year == 2026, Position.report_quarter.in_((2, 3)))
+            Position.report_year.between(2024, 2026),
+            (Position.report_year * 4 + Position.report_quarter).between(8099, 8107))
         for fid, cik, q, *values in db.execute(stmt.execution_options(yield_per=4000)):
             if fid in native_ids:
                 require(native_ids[fid] == (cik.zfill(10), q), "Native filing mismatch")
@@ -56,11 +57,11 @@ def stage(db, work, cat, active, native):
             table = "positions" if supplement else "institutional_positions"
             with connection as src:
                 for fid, cik, q, *values in src.execute(
-                    "select filing_id,cik,report_quarter,cusip,normalized_symbol,shares,value_usd,"
-                    "put_call,issuer_name from " + table + " where report_year=2026 and report_quarter in (2,3)"
+                    "select filing_id,cik,(report_year-2026)*4+report_quarter,cusip,normalized_symbol,shares,value_usd,"
+                    "put_call,issuer_name from " + table + " where report_year*4+report_quarter between 8099 and 8107"
                 ):
                     if fid in ids:
-                        require((cik, q) == (docs[fid].cik, docs[fid].quarter), "Snapshot mismatch")
+                        require((cik, q) == (docs[fid].cik, (docs[fid].year-2026)*4+docs[fid].quarter), "Snapshot mismatch")
                         counts[fid] += 1
                         yield q, cik.zfill(10), *values
 
@@ -72,9 +73,73 @@ def stage(db, work, cat, active, native):
                    ((s or "").strip().upper() or None) if equity else None,
                    n if equity else None, round(v * 100), issuer)
 
-    work.executemany("insert into positions values(?,?,?,?,?,?,?)", normalized())
+    work.executemany("insert into archive values(?,?,?,?,?,?,?)", normalized())
     require(all(counts[i] == f.count for i, f in docs.items()), "Incomplete snapshot lines")
+    work.execute("create index quarters on archive(q,c)")
+    select_pair(work, 3)
     return managers
+
+
+def select_pair(work, end):
+    # Local quarter numbers are relative to 2025 Q4. Reuse the same stable
+    # security matching rules on every pair, including the first baseline.
+    for name in ("delta", "stable", "pairs", "positions"):
+        work.execute("drop table if exists " + name)
+    work.execute("""create table positions as select q-?+3 q,c,k,s,n,v,issuer
+                    from archive where q between ? and ?""", (end, end-1, end))
+
+
+def extend_history(work, payload, db=None):
+    totals = defaultdict(dict)
+    for q, c, n, cents in work.execute("select q,c,count(*),sum(v) from archive group by q,c"):
+        totals[q][c] = (n, cents)
+    common = set.intersection(*(set(totals[q]) for q in range(-4, 4)))
+    require(common, "No continuous eight-quarter cohort")
+    latest = payload["institutional_activity_over_time"][-1]
+    series = []
+    for q in range(-4, 4):
+        year, quarter = divmod(q - 1, 4)
+        reporters = totals[q]
+        matched = reporters.keys() & totals[q - 1].keys()
+        require(matched, "Missing adjacent quarter")
+        if q == 3:
+            row = dict(latest)
+        else:
+            select_pair(work, q)
+            inc, dec, positive, negative, net, mapped, rows = compare(work)
+            require(mapped and rows, "No comparable securities")
+            row = dict(period=f"Q{quarter+1} {2026+year}",
+                       portfolio_value=sum(v for n, v in reporters.values()) / 100,
+                       tracked_institutions=len(reporters),
+                       total_positions=sum(n for n, v in reporters.values()),
+                       position_increase_count=inc, position_decrease_count=dec,
+                       position_increase_value=positive, position_decrease_value=negative,
+                       net_value_change=net, mapped_comparison_institutions=mapped)
+        row["comparison_managers"] = len(matched)
+        row["matched_portfolio_value"] = sum(reporters[c][1] for c in common) / 100
+        series.append(row)
+    if db is not None:
+        # Use current sector labels only when the symbol has one historical
+        # identifier. Preserve unmapped dollars as unclassified exposure.
+        history = work.execute("""
+            select q,s,sum(v)/100. from archive
+            where q between -4 and 1 and s is not null and s in (
+                select s from archive where s is not null group by s
+                having count(distinct k)=1 and count(k)=count(*)
+            ) group by q,s
+        """).fetchall()
+        sectors = overview._sectors(db, [s for _, s, _ in history])
+        buckets = defaultdict(lambda: defaultdict(float))
+        for q, symbol, value in history:
+            sector = overview._normalize_sector_label(sectors.get(symbol))
+            if sector:
+                buckets[series[q + 4]["period"]][sector] += value
+        for row in series[:-2]:
+            values = buckets[row["period"]]
+            values["Unclassified"] += max(0, row["portfolio_value"] - sum(values.values()))
+        payload["sector_exposure"] = overview._allocation_payload(buckets) + payload["sector_exposure"]
+    payload["continuous_managers"] = len(common)
+    payload["institutional_activity_over_time"] = series
 
 
 def comparison_ready(current, previous):
@@ -219,9 +284,12 @@ def build(db, cat):
     with closing(sqlite3.connect("")) as work:
         managers = stage(db, work, cat, active, native)
         payload = calculate(db, work, managers)
+        from app.services.institutional_factor import compile_factor
+        factor = compile_factor(work, managers)
+        extend_history(work, payload, db)
     require(cat.intact(), "Snapshot changed")
     payload["holdings_as_of"] = datetime.now(timezone.utc).isoformat()
-    return dict(schema=report.VERSION, inventory=signature,
+    return dict(schema=report.VERSION, inventory=signature, factor=factor,
                 positions_version=state["institutional_positions"], payload=payload)
 
 

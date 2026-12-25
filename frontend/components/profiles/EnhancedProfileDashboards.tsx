@@ -174,7 +174,9 @@ export function EnhancedInstitutionDashboard({ data, period }: { data: Instituti
     comparison="previous comparable quarter"
     snapshotTitle="Institutional holdings snapshot"
     snapshotSeries={portfolioSeries}
-    snapshotLabel={matched
+    snapshotLabel={data.continuous_managers
+      ? `Reported value for the same ${data.continuous_managers.toLocaleString("en-US")} managers across all eight quarters. Cards include all reporters each quarter. Changes compare managers in consecutive quarters. The latest pair covers ${data.previous_value_coverage_pct?.toFixed(1)}% of prior reported value.`
+      : matched
       ? `Same managers in both quarters. They accounted for ${data.previous_value_coverage_pct?.toFixed(1)}% of prior reported value.`
       : "Aggregate reported portfolio value by filing quarter"}
     snapshotAsOf={data.holdings_as_of?.slice(0, 10)}
@@ -270,6 +272,23 @@ function ProfileDashboard({ flavor, eyebrow, title, subtitle, filter, comparison
         {snapshotStats.map((card, index) => <SnapshotCard key={index} {...card} />)}
       </div>
     </section>
+    {holdingsReport?.continuous_managers && institutionalActivity.length === 8 ? (
+      <details className="rounded-lg border border-slate-700/70 bg-slate-950/65 p-3 text-xs text-slate-300">
+        <summary className="cursor-pointer font-semibold text-emerald-300">Eight-quarter history and reporting coverage</summary>
+        <p className="my-3">The manager count changes as filings become available. A missing filing never counts as a sale.</p>
+        <div className="overflow-x-auto"><table className="w-full whitespace-nowrap text-right tabular-nums">
+          <thead><tr>{["Quarter", "Reporters", "All reported value", "Continuous group", "In both quarters", "Increases", "Decreases", "Net value change"].map(label =>
+            <th key={label} scope="col" className="px-2 py-2 text-slate-400 first:text-left">{label}</th>)}</tr></thead>
+          <tbody>{institutionalActivity.map(row => <tr key={row.period} className="border-t border-white/10">
+            <th scope="row" className="px-2 py-2 text-left">{row.period}</th>
+            {[row.tracked_institutions?.toLocaleString("en-US"), formatMoney(row.portfolio_value),
+              formatMoney(row.matched_portfolio_value), row.comparison_managers?.toLocaleString("en-US"),
+              row.position_increase_count?.toLocaleString("en-US"), row.position_decrease_count?.toLocaleString("en-US"),
+              formatMoney(row.net_value_change)].map((v, i) => <td className="px-2 py-2" key={i}>{v ?? "Unavailable"}</td>)}
+          </tr>)}</tbody>
+        </table></div>
+      </details>
+    ) : null}
     <MetricCards metrics={metrics} comparison={comparison} flavor={flavor} insiderMonthlyActivity={insiderMonthlyActivity} institutionalActivity={institutionalActivity} />
     <section className="grid gap-3 xl:grid-cols-2"><DataTable {...primary} /><DataTable {...secondary} /></section>
     <section className="grid gap-3 xl:grid-cols-[1.05fr_.85fr_.8fr]">
@@ -342,7 +361,7 @@ function MetricCards({ metrics, comparison, flavor, insiderMonthlyActivity = [],
       <div className={chartPoints.length && !expandedChart ? "mt-3 grid grid-cols-[minmax(0,.72fr)_minmax(5rem,.88fr)] items-end gap-3" : "mt-3"}>
         <div className="min-w-0">
           <p className="truncate text-2xl font-semibold tabular-nums text-white">{formatMetric(metric)}</p>
-          <p className={`mt-2 font-semibold tabular-nums ${expandedChart ? "text-[11px]" : "text-xs"} ${typeof metric.change_pct === "number" ? metric.change_pct >= 0 ? "text-emerald-300" : "text-rose-300" : "text-slate-500"}`}>{typeof metric.change_pct === "number" ? `${metric.change_pct >= 0 ? "+" : ""}${metric.change_pct.toFixed(1)}% vs ${comparison}` : "Latest available period"}</p>
+          <p className={`mt-2 font-semibold tabular-nums ${expandedChart ? "text-[11px]" : "text-xs"} ${typeof metric.change_pct === "number" ? metric.change_pct >= 0 ? "text-emerald-300" : "text-rose-300" : "text-slate-500"}`}>{flavor === "institutions" && chartPoints.length === 8 ? /(tracked|portfolio)/i.test(metric.label) ? "All reporting managers" : "Managers in adjacent quarters" : typeof metric.change_pct === "number" ? `${metric.change_pct >= 0 ? "+" : ""}${metric.change_pct.toFixed(1)}% vs ${comparison}` : "Latest available period"}</p>
         </div>
         {chartPoints.length ? <div className={expandedChart ? "mt-4" : undefined}><MetricSparkline id={`${flavor ?? "profile"}-metric-${metric.label}`} points={chartPoints} tone={tone} expanded={expandedChart} /></div> : null}
       </div>
@@ -360,7 +379,7 @@ function insiderMetricSeries(label: string, rows: NonNullable<InsidersOverviewRe
 function institutionalMetricSeries(label: string, rows: InstitutionalActivityPeriod[]) {
   const normalized = label.toLowerCase();
   return rows.slice(-8).filter((row) => normalized.includes("tracked") || normalized.includes("portfolio")
-    || row.net_value_change !== null).filter((row) => !normalized.includes("portfolio") || row.matched_portfolio_value === undefined).map((row) => ({
+    || row.net_value_change !== null).map((row) => ({
     label: row.period,
     value: normalized.includes("tracked") ? Number(row.tracked_institutions ?? 0)
       : normalized.includes("portfolio") ? Number(row.portfolio_value ?? 0)
