@@ -362,7 +362,17 @@ export type InsidersOverviewResponse = {
   cluster_buying: Array<Record<string, unknown>>;
 };
 
+export type SecQuarter = {
+  period: string;
+  value: number;
+  reporters: number;
+  reconciled: number;
+  reconciled_value: number;
+  leaders: Array<{ cik: string; name: string; accession: string; value: number; previous: number | null; positions: number }>;
+};
+
 export type InstitutionsOverviewResponse = {
+  sec_full_filings?: { basis: "sec-full-13f-v1"; as_of: string; quarters: SecQuarter[] };
   status: string;
   locked?: boolean;
   required_plan?: string | null;

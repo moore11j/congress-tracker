@@ -99,3 +99,51 @@ test("eight visible quarters include comparison denominators and default to the 
   assert.equal((html.match(/scope="row"/g) ?? []).length, 8);
   assert.doesNotMatch(html, /\bNaN\b|Infinity|undefined%/);
 });
+
+const quarters = ["Q4 2024", "Q1 2025", "Q2 2025", "Q3 2025", "Q4 2025", "Q1 2026", "Q2 2026", "Q3 2026"];
+const filings = process.env.WALNUT_TEST_SEC_JSON
+  ? JSON.parse(readFileSync(process.env.WALNUT_TEST_SEC_JSON, "utf8")).payload
+  : { ...data, status: "ok", report_year: 2026, report_quarter: 3,
+    sec_full_filings: { basis: "sec-full-13f-v1", as_of: "2026-11-30",
+      quarters: quarters.map((period, i) => ({ period, reporters: 200+i, value: 1000000000000+i,
+        reconciled: 172, reconciled_value: 800000000000, leaders: [{ name: "Sample filer", cik: "0000123456",
+          accession: "0000123456-26-000001", value: 500000000000, positions: 200, previous: null }] })) } };
+
+test("the SEC view uses all full reports for eight periods and links each leader to EDGAR", () => {
+  const html = render(filings);
+  const rows = filings.sec_full_filings.quarters;
+  for (const q of rows) {
+    assert.ok(html.includes(q.period + " · $" + q.value.toLocaleString("en-US") + " · " + q.reporters.toLocaleString("en-US") + " managers"));
+  }
+  for (const r of rows[7].leaders) {
+    assert.ok(html.includes("/edgar/data/" + Number(r.cik) + "/" + r.accession.replaceAll("-", "") + "/" + r.accession + "-index.htm"));
+    assert.ok(html.includes("$" + r.value.toLocaleString("en-US")));
+  }
+  assert.match(html, /Position analysis/);
+  assert.doesNotMatch(html, /continuous managers|same 12 managers|Total Portfolio Value|\bNaN\b|Infinity|undefined%/i);
+  if (process.env.WALNUT_TEST_SEC_JSON) {
+    assert.ok(html.includes("$80,434,537,228,445 across 8,881 managers"));
+    assert.match(html, /BlackRock, Inc\./);
+    assert.ok(html.includes("$6,791,591,104,981"));
+    assert.ok(html.includes("6,360 managers"));
+  }
+});
+
+test("stale, inconsistent and damaged SEC snapshots cannot populate the full-report view", () => {
+  for (const mutate of [
+    r => r.quarters.pop(), r => r.quarters.reverse(), r => { r.as_of = "2026-08-31"; },
+    r => { r.quarters[7].reconciled_value = r.quarters[7].value + 1; },
+    r => { r.quarters[7].leaders[0] = null; }, r => { r.quarters[0].leaders[0].accession = "unverified"; },
+    r => r.quarters[0].leaders.push(r.quarters[0].leaders[0]),
+  ]) {
+    const copy = structuredClone(filings);
+    mutate(copy.sec_full_filings);
+    assert.doesNotMatch(render(copy), /Largest reporting managers/);
+  }
+  assert.doesNotMatch(render(filings, "Q2 2026"), /Largest reporting managers/);
+});
+test("a locked report never renders SEC values, sample portfolios or rankings", () => {
+  const html = render({ ...filings, locked: true });
+  assert.match(html, /Unlock institutional holdings/);
+  assert.doesNotMatch(html, /sec.gov|Sample filer|BlackRock|<table|<svg|[$][0-9]/);
+});
