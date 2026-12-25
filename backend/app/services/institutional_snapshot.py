@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from datetime import date
 
 from sqlalchemy import select, text
+from app.services import institutional_supplement as extra
 from app.models import InstitutionalFiling, InstitutionalHolder
 from app.services import institutional_activity as native
 from app.services.direct_feed_store import dumps
@@ -48,10 +49,11 @@ class Filing:
     count: int
     name: str
     metadata: str
+    artifact: str = VERSION
 
     @lru_cache(maxsize=11000)
     def report(self):
-        return dumps(dict(status=STATUS, artifact=VERSION, document=self.doc, accession=self.accession,
+        return dumps(dict(status=STATUS, artifact=self.artifact, document=self.doc, accession=self.accession,
                           cik=self.cik, period=self.period, positions=self.count, holdings_only=True,
                           derived_state="historical_no_alerts" if self.day<BOUNDARY else "activity_not_evaluated",
                           inserted_positions=0, inserted_filings=0, feed_events=0, email_deliveries=0))
@@ -95,6 +97,13 @@ class Catalog:
         require(len(self.docs)==10263 and sum(f.count for f in self.docs.values())==1507264,
                 "Wrong holdings scope")
         require(all(self.docs[i].day<BOUNDARY for i in CANARY),"Current document in historical pilot")
+
+        self.added = set()
+        if (folder / (extra.VERSION + ".sqlite")).exists():
+            extra.load(self, folder, Filing, native, file_id)
+
+    def intact(self):
+        return self.identity == file_id(self.file) and (not self.added or self.extra_identity == file_id(self.extra))
 
     def connect(self):
         require(file_id(self.file)==self.identity,"Snapshot changed during service")
@@ -146,6 +155,8 @@ class Catalog:
         return (day or "")>filing.day or (period or "")>filing.period
 
     def positions(self,f,offset,limit):
+        if f.doc in self.added:
+            return extra.positions(self,f,offset,limit,file_id)
         with self.connect() as conn:
             result=[]
             for row in conn.execute("""select * from institutional_positions where filing_id=?
@@ -168,7 +179,7 @@ def enabled():
         return None
     try:
         cat=load(folder)
-        if file_id(cat.file)==cat.identity:
+        if cat.intact():
             return cat
     except (ValueError,OSError,sqlite3.Error):
         pass
@@ -194,8 +205,12 @@ def profile(db,cik):
         return native.holder_profile(db,cik)
     data=native.holder_payload(holder) if holder else dict(cik=normal,holder_name=cat.names[f.doc],
         holder_type=None,is_passive_like=False,quality_score=None)
-    with cat.connect() as conn:
-        value,n=conn.execute("select sum(value_usd),count(*) from institutional_positions where filing_id=?",(f.doc,)).fetchone()
+    if f.doc in cat.added:
+        with extra.connect(cat,file_id) as conn:
+            value,n=conn.execute("select sum(value_usd),count(*) from positions where filing_id=?",(f.doc,)).fetchone()
+    else:
+        with cat.connect() as conn:
+            value,n=conn.execute("select sum(value_usd),count(*) from institutional_positions where filing_id=?",(f.doc,)).fetchone()
     require(n==f.count,"Incorrect snapshot total")
     later=cat.later_excluded(f) or any(
         cat.docs[i].period>f.period for i in cat.managers[f.cik] if cat.docs[i] not in active)
