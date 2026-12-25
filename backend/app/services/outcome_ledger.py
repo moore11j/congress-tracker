@@ -76,6 +76,9 @@ if replacement_analysts_selected():
 if fmp_provider_disabled():
     CURRENT_CONFIRMATION_METHODOLOGY_VERSION += "_fmp_retired_v1"
 
+if os.getenv("WALNUT_MATCHED_13F") == "1":
+    CURRENT_CONFIRMATION_METHODOLOGY_VERSION += "_matched13f_v1"
+
 OUTCOME_HORIZONS = (7, 30, 90, 180, 365)
 PriceRowsBySymbol = dict[str, list[PriceCache]]
 OutcomeEntriesBySnapshot = dict[int, OutcomeEntry]
@@ -86,7 +89,7 @@ DateSpreadItem = TypeVar("DateSpreadItem")
 OUTCOME_QUALIFICATION_MIN_SCORE = 40
 OUTCOME_QUALIFICATION_MIN_SOURCES = 1
 OUTCOME_LEDGER_CACHE_SYMBOL = "__OUTCOME_LEDGER__"
-OUTCOME_LEDGER_CACHE_PREFIX = "outcome-ledger:v14-agreement-coverage"
+OUTCOME_LEDGER_CACHE_PREFIX = "outcome-ledger:v15-price-direction"
 V2_FEATURES_KEY = "__v2_features"
 SECTOR_PROXY_BY_NAME = {
     "communication services": "XLC",
@@ -1057,13 +1060,8 @@ def _benchmark_directionally_correct(direction: str, raw_return_pct: float | Non
 
 
 def _headline_directionally_correct(direction: str, raw_return_pct: float | None, benchmark_return_pct: float | None) -> bool | None:
-    raw_correct = _directionally_correct(direction, raw_return_pct)
-    benchmark_correct = _benchmark_directionally_correct(direction, raw_return_pct, benchmark_return_pct)
-    if raw_correct is None:
-        return None
-    if raw_correct is True:
-        return True
-    return benchmark_correct if benchmark_correct is not None else False
+    # Relative performance is a separate outcome, never a second chance.
+    return _directionally_correct(direction, raw_return_pct)
 
 
 def _score_band_for_score(score: int | None) -> str:
@@ -1195,7 +1193,7 @@ def _snapshot_outcomes(
                         raw_return,
                         benchmark_return,
                     ),
-                    "grading_basis": "raw_or_vs_spy",
+                    "grading_basis": "raw_only",
                 }
             )
         return outcomes
@@ -1288,7 +1286,7 @@ def _snapshot_outcomes(
             "directional_excess_return_pct": _directional_return_pct(snapshot.direction, excess_return_pct),
             "benchmark_directionally_correct": _benchmark_directionally_correct(snapshot.direction, raw_return_pct, spy_return_pct),
             "directionally_correct": _headline_directionally_correct(snapshot.direction, raw_return_pct, spy_return_pct),
-            "grading_basis": "raw_or_vs_spy" if spy_return_pct is not None else "raw_only",
+            "grading_basis": "raw_only",
         }
     return outcomes
 
@@ -1902,6 +1900,9 @@ def outcome_ledger_summary(
         "verified_events": sum(row["data_integrity_status"] in {"verified", "fixture"} for row in rows),
         "pending_events": sum(row["outcomes"].get(selected_horizon, {}).get("status") == "pending" for row in rows),
         "missing_price_events": sum(row["outcomes"].get(selected_horizon, {}).get("status") == "missing_price" for row in rows),
+        "under_review_events": sum(row["outcomes"].get(selected_horizon, {}).get("status") == "under_review" for row in rows),
+        "benchmark_accuracy": (round(100 * sum(o.get("benchmark_directionally_correct") is True
+                                               for o in benchmarked) / len(benchmarked)) if benchmarked else None),
         "completed_events": len(matured_for_horizon),
         "directional_sample_count": len(directional_for_horizon),
         "accuracy": accuracy,

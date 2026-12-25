@@ -14,19 +14,23 @@ function load(relativePath, imports = {}, suffix = "") {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};
-  vm.runInNewContext(script, { exports, require: (name) => name in imports ? imports[name] : require(name) });
+  vm.runInNewContext(script, { exports, URL, URLSearchParams, require: (name) => name in imports ? imports[name] : require(name) });
   return exports;
 }
 const chart = load("../lib/outcome-chart.ts");
-const { ContextualUpgrade } = load("../components/billing/ContextualUpgrade.tsx", {
+const upgrade = load("../components/billing/UpgradeLink.tsx", {
+  "next/navigation": { usePathname: () => "/outcomes" },
+  "@/lib/upgradeDestination": load("../lib/upgradeDestination.ts", { "./returnPaths": load("../lib/returnPaths.ts") }),
   "next/link": { default: ({ href, children, prefetch, ...props }) => React.createElement("a", { href, ...props }, children) },
   "@/components/analytics/VisibleEvent": { VisibleEvent: ({ children, className }) => React.createElement("div", { className }, children) },
   "@/lib/productAnalytics": { trackEvent() {} },
 });
+const { ContextualUpgrade } = load("../components/billing/ContextualUpgrade.tsx", { "./UpgradeLink": upgrade });
 const { OutcomeChartPremiumGate } = load("../components/outcomes/OutcomeChartPremiumGate.tsx", {
   "@/components/billing/ContextualUpgrade": { ContextualUpgrade },
 });
 const { ScatterPanel, canViewPremiumOutcomes } = load("../components/outcomes/OutcomeLedgerClient.tsx", {
+  "@/components/billing/UpgradeLink": upgrade,
   "next/form": {},
   "@/components/feed/FeedSymbolAutosuggestEnhancer": {},
   "@/components/outcomes/OutcomeChartPremiumGate": { OutcomeChartPremiumGate },
@@ -44,7 +48,7 @@ test("locked outcome charts blur and disable the preview, not the Premium CTA", 
   assert.match(html, /blur-\[5px\]/);
   assert.match(html, /\[grid-area:1\/1\]/); // CTA contributes height on narrow screens.
   assert.match(html, /<button>Chart interaction<\/button><\/div><div/);
-  assert.match(html, /href="\/pricing"/);
+  assert.match(html, /href="\/pricing\?plan=premium&amp;returnTo=%2Foutcomes"/);
   assert.match(html, /Unlock with Premium/);
   assert.match(html, /border-emerald-300\/25/);
 });

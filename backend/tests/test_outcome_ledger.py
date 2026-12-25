@@ -510,7 +510,7 @@ def test_hydrated_demo_seeder_populates_matured_outcomes_and_skips_reruns():
         assert nvda["outcomes"]["30D"]["raw_directionally_correct"] is True
         assert nvda["outcomes"]["30D"]["spy_return_pct"] == 3.4
         assert nvda["outcomes"]["30D"]["benchmark_directionally_correct"] is True
-        assert nvda["outcomes"]["30D"]["grading_basis"] == "raw_or_vs_spy"
+        assert nvda["outcomes"]["30D"]["grading_basis"] == "raw_only"
 
 
 def test_outcome_ledger_summary_calculates_cached_headline_metrics():
