@@ -145,10 +145,20 @@ export function EnhancedInstitutionDashboard({ data, period }: { data: Instituti
   const pendingCoverage = !data.latest_available_is_comparable && latestAvailablePeriod && typeof data.latest_available_coverage_pct === "number"
     ? `${latestAvailablePeriod} data ingestion is incomplete (${data.latest_available_coverage_pct.toFixed(0)}% manager coverage). Showing ${period} until the period is comparable.`
     : null;
-  const filter = <div className="flex max-w-xs flex-col items-end gap-2"><PeriodBadge label={period} />{pendingCoverage ? <p className="text-right text-xs leading-5 text-slate-400">{pendingCoverage}</p> : null}</div>;
+  const matched = !data.locked && data.latest_available_is_comparable && data.previous_report_quarter
+    && typeof data.mapped_comparison_institutions === "number" && typeof data.previous_value_coverage_pct === "number"
+    && typeof data.matched_institutions === "number" && typeof data.matched_coverage_pct === "number"
+    ? `${data.matched_institutions.toLocaleString("en-US")} managers reported holdings in both quarters (${data.matched_coverage_pct.toFixed(1)}% of Q${data.previous_report_quarter}).`
+    : null;
+  const filter = <div className="flex max-w-xs flex-col items-end gap-2">
+    <PeriodBadge label={period} />
+    {pendingCoverage || matched ? <p className="text-right text-xs leading-5 text-slate-400">{pendingCoverage ?? matched}</p> : null}
+  </div>;
   const sectorRows = data.sector_exposure;
-  const sectorNote = data.sector_mapping_is_comparable ? undefined : `Sector values reflect ticker-mapped holdings; coverage is ${(data.sector_mapping_coverage_pct ?? 0).toFixed(1)}% for ${period} and ${(data.previous_sector_mapping_coverage_pct ?? 0).toFixed(1)}% for the prior quarter.`;
-  const portfolioSeries = (data.institutional_activity_over_time ?? []).map((row) => ({ label: row.period, value: Number(row.portfolio_value ?? 0) }));
+  const sectorNote = matched && typeof data.sector_mapping_coverage_pct === "number" && typeof data.previous_sector_mapping_coverage_pct === "number"
+    ? `Known sectors cover ${data.sector_mapping_coverage_pct?.toFixed(1)}% of ${period} value and ${data.previous_sector_mapping_coverage_pct?.toFixed(1)}% of the prior quarter. Other holdings are unclassified.`
+    : data.sector_mapping_is_comparable ? undefined : `Sector values reflect ticker-mapped holdings. Coverage is ${(data.sector_mapping_coverage_pct ?? 0).toFixed(1)}% for ${period} and ${(data.previous_sector_mapping_coverage_pct ?? 0).toFixed(1)}% for the prior quarter.`;
+  const portfolioSeries = (data.institutional_activity_over_time ?? []).map((row) => ({ label: row.period, value: Number(row.matched_portfolio_value ?? row.portfolio_value ?? 0) }));
   if (data.locked) {
     const preview = institutionalLockedPreview(data.summary);
     return <ProfileDashboard flavor="institutions" eyebrow="INSTITUTIONS" title="Institutional Holdings" subtitle="Track institutional portfolios, quarterly position changes, accumulation, and sector exposure." filter={filter} comparison="previous comparable quarter" snapshotTitle="Institutional holdings snapshot" snapshotSeries={periodTotals(preview.sector_exposure)} snapshotLabel="Aggregate reported portfolio value by filing quarter" metrics={preview.summary} primary={{ title: "Top institutions by portfolio value", rows: preview.top_institutions, columns: [["name", "Institution", "link"], ["portfolio_value", "Portfolio value", "currency"], ["previous_value", "Previous quarter", "currency"], ["qoq_change", "QoQ change", "signed_percent"], ["positions", "Positions", "number"]], showRank: true }} secondary={{ title: "Top increased positions", rows: preview.position_changes, columns: [["symbol", "Ticker", "link"], ["company", "Company"], ["current_value", "Current value", "currency"], ["previous_value", "Previous value", "currency"], ["increase_value", "Increase", "positive_currency"]], showRank: true }} sectorRows={preview.sector_exposure} institutionalActivity={preview.institutional_activity_over_time} sectorTitle="Sector exposure over time" left={{ title: "Most widely held stocks", rows: preview.most_widely_held, columns: [["symbol", "Ticker", "link"], ["company", "Company"], ["value", "Total value", "currency"], ["holders", "Institutions", "number"]], showRank: true }} right={{ title: "Recent notable filings", rows: preview.recent_filings, columns: [["name", "Institution", "link"], ["symbol", "Ticker", "link"], ["action", "Action"], ["value", "Value", "currency"], ["filing_date", "Date", "date"]] }} recent={[]} lockedMessage={data.message ?? "Upgrade to Pro to unlock institutional holdings, 13F position changes, and sector exposure."} />;
@@ -157,12 +167,18 @@ export function EnhancedInstitutionDashboard({ data, period }: { data: Instituti
     flavor="institutions"
     eyebrow="INSTITUTIONS"
     title="Institutional Holdings"
-    subtitle="Track institutional portfolios, quarterly position changes, accumulation, and sector exposure."
+    subtitle={matched
+      ? `Totals cover reporting portfolios only. Some large managers are missing. Changes compare mapped shares for ${data.mapped_comparison_institutions?.toLocaleString("en-US")} managers with holdings in both quarters. Value changes include price movements.`
+      : "Track institutional portfolios, quarterly position changes, accumulation, and sector exposure."}
     filter={filter}
     comparison="previous comparable quarter"
     snapshotTitle="Institutional holdings snapshot"
     snapshotSeries={portfolioSeries}
-    snapshotLabel="Aggregate reported portfolio value by filing quarter"
+    snapshotLabel={matched
+      ? `Same managers in both quarters. They accounted for ${data.previous_value_coverage_pct?.toFixed(1)}% of prior reported value.`
+      : "Aggregate reported portfolio value by filing quarter"}
+    snapshotAsOf={data.holdings_as_of?.slice(0, 10)}
+    holdingsReport={data.holdings_as_of ? data : undefined}
     metrics={data.summary}
     primary={{ title: "Top institutions by portfolio value", rows: data.top_institutions, columns: [["name", "Institution", "link"], ["portfolio_value", "Portfolio value", "currency"], ["previous_value", "Previous quarter", "currency"], ["qoq_change", "QoQ change", "signed_percent"], ["positions", "Positions", "number"]], showRank: true }}
     secondary={{ title: "Top increased positions", rows: data.position_changes, columns: [["symbol", "Ticker", "link"], ["company", "Company"], ["current_value", "Current value", "currency"], ["previous_value", "Previous value", "currency"], ["increase_value", "Increase", "positive_currency"]], showRank: true }}
@@ -171,7 +187,7 @@ export function EnhancedInstitutionDashboard({ data, period }: { data: Instituti
     sectorTitle="Sector exposure over time"
     note={sectorNote}
     left={{ title: "Most widely held stocks", rows: data.most_widely_held, columns: [["symbol", "Ticker", "link"], ["company", "Company"], ["value", "Total value", "currency"], ["holders", "Institutions", "number"]], showRank: true }}
-    right={{ title: "Recent notable filings", rows: data.recent_filings, columns: [["name", "Institution", "link"], ["symbol", "Ticker", "link"], ["action", "Action"], ["value", "Value", "currency"], ["filing_date", "Date", "date"]] }}
+    right={{ title: matched ? "Recent filings and leading holdings" : "Recent notable filings", rows: data.recent_filings, columns: [["name", "Institution", "link"], ["symbol", "Ticker", "link"], ["action", "Action"], ["value", "Value", "currency"], ["filing_date", "Date", "date"]] }}
     recent={data.largest_new_positions as unknown as ProfileActivityItem[]}
   />;
 }
@@ -245,11 +261,11 @@ type SnapshotCardSpec = { label: string; row?: Row; icon?: SnapshotIconName; val
 
 type DashboardFlavor = "congress" | "insiders" | "institutions";
 
-function ProfileDashboard({ flavor, eyebrow, title, subtitle, filter, comparison, snapshotTitle, snapshotSeries, snapshotLabel, snapshotContent, snapshotCards, netActivityContent, insiderRoleMix = [], insiderTopMovingSectors = [], insiderRecentNotableTrades = [], insiderMonthlyActivity = [], metrics, primary, secondary, sectorRows, sectorTitle, left, right, recent, note, lockedMessage, institutionalActivity = [] }: { flavor: DashboardFlavor; eyebrow: string; title: string; subtitle: string; filter: ReactNode; comparison: string; snapshotTitle: string; snapshotSeries: Array<{ label: string; value: number }>; snapshotLabel: string; snapshotContent?: ReactNode; snapshotCards?: SnapshotCardSpec[]; netActivityContent?: ReactNode; insiderRoleMix?: NonNullable<InsidersOverviewResponse["role_mix"]>; insiderTopMovingSectors?: NonNullable<InsidersOverviewResponse["top_moving_sectors"]>; insiderRecentNotableTrades?: ProfileActivityItem[]; insiderMonthlyActivity?: NonNullable<InsidersOverviewResponse["monthly_activity"]>; metrics: ProfileMetric[]; primary: TableSpec; secondary: TableSpec; sectorRows: ProfileSectorPeriod[]; sectorTitle: string; left: TableSpec; right: TableSpec; recent: ProfileActivityItem[]; note?: string; lockedMessage?: string | null; institutionalActivity?: InstitutionalActivityPeriod[] }) {
+function ProfileDashboard({ flavor, eyebrow, title, subtitle, filter, comparison, snapshotTitle, snapshotSeries, snapshotLabel, snapshotAsOf, holdingsReport, snapshotContent, snapshotCards, netActivityContent, insiderRoleMix = [], insiderTopMovingSectors = [], insiderRecentNotableTrades = [], insiderMonthlyActivity = [], metrics, primary, secondary, sectorRows, sectorTitle, left, right, recent, note, lockedMessage, institutionalActivity = [] }: { flavor: DashboardFlavor; eyebrow: string; title: string; subtitle: string; filter: ReactNode; comparison: string; snapshotTitle: string; snapshotSeries: Array<{ label: string; value: number }>; snapshotLabel: string; snapshotAsOf?: string; holdingsReport?: InstitutionsOverviewResponse; snapshotContent?: ReactNode; snapshotCards?: SnapshotCardSpec[]; netActivityContent?: ReactNode; insiderRoleMix?: NonNullable<InsidersOverviewResponse["role_mix"]>; insiderTopMovingSectors?: NonNullable<InsidersOverviewResponse["top_moving_sectors"]>; insiderRecentNotableTrades?: ProfileActivityItem[]; insiderMonthlyActivity?: NonNullable<InsidersOverviewResponse["monthly_activity"]>; metrics: ProfileMetric[]; primary: TableSpec; secondary: TableSpec; sectorRows: ProfileSectorPeriod[]; sectorTitle: string; left: TableSpec; right: TableSpec; recent: ProfileActivityItem[]; note?: string; lockedMessage?: string | null; institutionalActivity?: InstitutionalActivityPeriod[] }) {
   const snapshotStats = snapshotCards ?? [primary.rows[0], secondary.rows[0], left.rows[0], right.rows[0]].map((row, index) => ({ row, label: snapshotLabels(flavor)[index] }));
   const dashboardContent = <>
     <section className="relative z-10 grid gap-3 xl:grid-cols-[1.68fr_.9fr]">
-      <Panel title={snapshotTitle} subtitle={snapshotLabel} action="Live data">{snapshotContent ?? <TrendChart series={snapshotSeries} />}</Panel>
+      <Panel title={snapshotTitle} subtitle={snapshotLabel} action={snapshotAsOf ? `As of ${snapshotAsOf}` : "Live data"}>{snapshotContent ?? <TrendChart series={snapshotSeries} />}</Panel>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-2">
         {snapshotStats.map((card, index) => <SnapshotCard key={index} {...card} />)}
       </div>
@@ -258,12 +274,12 @@ function ProfileDashboard({ flavor, eyebrow, title, subtitle, filter, comparison
     <section className="grid gap-3 xl:grid-cols-2"><DataTable {...primary} /><DataTable {...secondary} /></section>
     <section className="grid gap-3 xl:grid-cols-[1.05fr_.85fr_.8fr]">
       <SectorPanel title={sectorTitle} rows={sectorRows} note={note} />
-      {flavor === "institutions" ? <Panel title="Net position change by sector" action="QoQ change"><NetPositionChangeBySector rows={sectorRows} /></Panel> : <Panel title="Net activity by sector" action={flavor === "insiders" ? "TTM" : undefined}>{netActivityContent ?? <SectorMomentum rows={sectorRows} />}</Panel>}
+      {holdingsReport ? <ReportedSectors data={holdingsReport} /> : flavor === "institutions" ? <Panel title="Net position change by sector" action="QoQ change"><NetPositionChangeBySector rows={sectorRows} /></Panel> : <Panel title="Net activity by sector" action={flavor === "insiders" ? "TTM" : undefined}>{netActivityContent ?? <SectorMomentum rows={sectorRows} />}</Panel>}
       <Panel title={flavor === "institutions" ? "Increases vs decreases mix" : "Buy vs sell mix"}><ActivityMix flavor={flavor} metrics={metrics} /></Panel>
     </section>
-    {flavor === "insiders" ? <section className="grid gap-3 xl:grid-cols-[.85fr_1.05fr_1.1fr]"><Panel title="Transaction mix by role (TTM)"><InsiderRoleMixDonut rows={insiderRoleMix} /></Panel><Panel title="Top moving sectors (vs prior TTM)"><InsiderTopMovingSectors rows={insiderTopMovingSectors} /></Panel><InsiderNotableTrades items={insiderRecentNotableTrades.length ? insiderRecentNotableTrades : recent} /></section> : flavor === "institutions" ? <section className="grid gap-3 2xl:grid-cols-[1.15fr_1.25fr_.65fr]"><DataTable {...left} tableClassName="min-w-[36rem]" /><DataTable {...right} /><Panel title="Top moving sectors"><SectorMovers rows={sectorRows} /></Panel></section> : <section className="grid gap-3 xl:grid-cols-[.9fr_1fr_1.1fr]"><DataTable {...left} /><DataTable {...right} /><Panel title="Top moving sectors"><SectorMovers rows={sectorRows} /></Panel></section>}
+    {flavor === "insiders" ? <section className="grid gap-3 xl:grid-cols-[.85fr_1.05fr_1.1fr]"><Panel title="Transaction mix by role (TTM)"><InsiderRoleMixDonut rows={insiderRoleMix} /></Panel><Panel title="Top moving sectors (vs prior TTM)"><InsiderTopMovingSectors rows={insiderTopMovingSectors} /></Panel><InsiderNotableTrades items={insiderRecentNotableTrades.length ? insiderRecentNotableTrades : recent} /></section> : flavor === "institutions" ? <section className="grid gap-3 2xl:grid-cols-[1.15fr_1.25fr_.65fr]"><DataTable {...left} tableClassName="min-w-[36rem]" /><DataTable {...right} />{holdingsReport ? <QuarterCoverage data={holdingsReport} /> : <Panel title="Top moving sectors"><SectorMovers rows={sectorRows} /></Panel>}</section> : <section className="grid gap-3 xl:grid-cols-[.9fr_1fr_1.1fr]"><DataTable {...left} /><DataTable {...right} /><Panel title="Top moving sectors"><SectorMovers rows={sectorRows} /></Panel></section>}
     {flavor === "insiders" ? <Panel title="Activity over time (USD)" action="Monthly"><InsiderActivityOverTime rows={insiderMonthlyActivity} /></Panel> : null}
-    {flavor === "institutions" ? <Panel title="Activity over time (quarterly)" action="8 quarters"><InstitutionalActivityOverTime rows={institutionalActivity} /></Panel> : flavor === "insiders" ? null : <section className="grid gap-3 xl:grid-cols-[1.15fr_.85fr]"><Panel title="Activity over time" subtitle="Reported value by period"><ActivityColumns series={snapshotSeries} /></Panel><Panel title="Recent notable activity"><CompactActivity items={recent} /></Panel></section>}
+    {flavor === "institutions" ? <Panel title="Activity over time (quarterly)" action={institutionalActivity.some((row) => row.position_increase_value === null) ? "Comparable periods" : "8 quarters"}><InstitutionalActivityOverTime rows={institutionalActivity} /></Panel> : flavor === "insiders" ? null : <section className="grid gap-3 xl:grid-cols-[1.15fr_.85fr]"><Panel title="Activity over time" subtitle="Reported value by period"><ActivityColumns series={snapshotSeries} /></Panel><Panel title="Recent notable activity"><CompactActivity items={recent} /></Panel></section>}
   </>;
   return <main className="relative min-w-0 space-y-3 overflow-hidden pb-3">
     <OverviewGlow />
@@ -343,7 +359,8 @@ function insiderMetricSeries(label: string, rows: NonNullable<InsidersOverviewRe
 
 function institutionalMetricSeries(label: string, rows: InstitutionalActivityPeriod[]) {
   const normalized = label.toLowerCase();
-  return rows.slice(-8).map((row) => ({
+  return rows.slice(-8).filter((row) => normalized.includes("tracked") || normalized.includes("portfolio")
+    || row.net_value_change !== null).filter((row) => !normalized.includes("portfolio") || row.matched_portfolio_value === undefined).map((row) => ({
     label: row.period,
     value: normalized.includes("tracked") ? Number(row.tracked_institutions ?? 0)
       : normalized.includes("portfolio") ? Number(row.portfolio_value ?? 0)
@@ -396,8 +413,48 @@ function InsiderRoleMixDonut({ rows }: { rows: NonNullable<InsidersOverviewRespo
 function InsiderTopMovingSectors({ rows }: { rows: NonNullable<InsidersOverviewResponse["top_moving_sectors"]> }) { const visible = rows.slice(0, 6); if (!visible.length) return <p className="py-8 text-sm text-slate-400">No comparable sector movement is available.</p>; return <div className="overflow-hidden"><table className="w-full table-fixed text-left text-xs"><thead className="border-b border-white/10 text-[10px] uppercase tracking-[.13em] text-slate-500"><tr><th className="w-[9%] px-2 py-2">Rank</th><th className="w-[26%] px-2 py-2">Sector</th><th className="w-[20%] px-2 py-2 text-right">Net activity (TTM)</th><th className="w-[17%] px-2 py-2 text-right">Vs prior TTM</th><th className="w-[28%] px-2 py-2">Trend</th></tr></thead><tbody className="divide-y divide-white/5">{visible.map((row, index) => { const positive = typeof row.change_pct !== "number" || row.change_pct >= 0; return <tr key={row.sector}><td className="px-2 py-2.5 text-slate-500">{index + 1}</td><td className="truncate px-2 py-2.5 font-semibold text-slate-300">{row.sector}</td><td className={row.current_value >= 0 ? "px-2 py-2.5 text-right font-semibold tabular-nums text-emerald-300" : "px-2 py-2.5 text-right font-semibold tabular-nums text-rose-300"}>{formatSignedMoney(row.current_value)}</td><td className={positive ? "px-2 py-2.5 text-right font-semibold tabular-nums text-emerald-300" : "px-2 py-2.5 text-right font-semibold tabular-nums text-rose-300"}>{typeof row.change_pct === "number" ? `${row.change_pct >= 0 ? "+" : ""}${row.change_pct.toFixed(1)}%` : "-"}</td><td className="px-2 py-2.5"><CompactSparkline points={row.trend ?? []} positive={positive} /></td></tr>; })}</tbody></table></div>; }
 function InsiderNotableTrades({ items }: { items: ProfileActivityItem[] }) { return <Panel title="Recent notable trades">{items.length ? <div className="overflow-x-auto"><table className="min-w-[34rem] w-full text-left text-xs"><thead className="border-b border-white/10 text-[10px] uppercase tracking-[.13em] text-slate-500"><tr>{["Insider", "Ticker", "Action", "Value", "Date"].map((label) => <th key={label} className="px-2 py-2">{label}</th>)}</tr></thead><tbody className="divide-y divide-white/5">{items.slice(0, 7).map((item) => { const action = congressTradeAction(item.activity); const insider = item.profile_href ? <Link href={item.profile_href} prefetch={false} className="hover:text-emerald-100 hover:underline">{item.profile}</Link> : item.profile; return <tr key={String(item.id)}><td className="max-w-44 truncate px-2 py-2.5 font-semibold text-emerald-200">{insider}</td><td className="px-2 py-2.5 text-slate-300">{item.symbol ?? "-"}</td><td className={`px-2 py-2.5 font-semibold ${action.className}`}>{action.label}</td><td className="px-2 py-2.5 font-semibold tabular-nums text-white">{formatMoney(item.value)}</td><td className="px-2 py-2.5 text-slate-400">{item.time ? formatDate(item.time) : "-"}</td></tr>; })}</tbody></table></div> : <p className="py-8 text-sm text-slate-400">No recent trades available.</p>}</Panel>; }
 function InsiderActivityOverTime({ rows }: { rows: NonNullable<InsidersOverviewResponse["monthly_activity"]> }) { const points = rows.slice(-12); return <WalnutActivityBarChart data={points.map((row) => ({ label: row.period, positive: Number(row.buy_value ?? 0), negative: -Number(row.sell_value ?? 0), line: Number(row.trades ?? 0) }))} ariaLabel="Monthly insider buy value, sell value, and total trades" positiveLabel="Buy value" negativeLabel="Sell value" lineLabel="Total trades" height={224} valueFormat="currencyCompact" lineValueFormat="number" />; }
+// Sector totals use different reporting populations. Only the portfolio
+// series and the eligible security pairs have matched-quarter observations.
+function ReportedSectors({ data }: { data: InstitutionsOverviewResponse }) {
+  const period = 'Q' + data.report_quarter + ' ' + data.report_year;
+  const rows = data.sector_exposure.find((row) => row.period === period)?.segments ?? [];
+  return <Panel title="Reported value by sector" action={period} subtitle="Largest allocations across reporting managers">
+    <div className="space-y-2">
+      {rows.slice(0, 7).map(({ label, value, percent }) => <div key={label}>
+        <div className="flex justify-between gap-2 text-xs">
+          <span className="truncate text-slate-300">{label}</span>
+          <span className="tabular-nums text-slate-100">{formatMoney(value)}</span>
+        </div>
+        <div className="mt-1 h-1.5 overflow-hidden rounded bg-white/5">
+          <div className="h-full rounded bg-sky-400" style={{ width: String(Math.min(100, Math.max(0, percent))) + "%" }} />
+        </div>
+      </div>)}
+      {!rows.length && <p className="text-sm text-slate-400">Sector totals unavailable.</p>}
+    </div>
+  </Panel>;
+}
+
+function QuarterCoverage({ data }: { data: InstitutionsOverviewResponse }) {
+  const rows = [
+    ["Current managers", data.latest_available_institution_count?.toLocaleString("en-US")],
+    ["Prior managers", data.latest_available_reference_institution_count?.toLocaleString("en-US")],
+    ["In both quarters", data.matched_institutions?.toLocaleString("en-US")],
+    ["With mapped shares", data.mapped_comparison_institutions?.toLocaleString("en-US")],
+    ["Prior value covered", data.previous_value_coverage_pct == null ? null : String(data.previous_value_coverage_pct.toFixed(1)) + "%"],
+  ];
+  return <Panel title="Reporting coverage">
+    <dl className="divide-y divide-white/10">
+      {rows.map(([label, value]) => <div key={label} className="flex justify-between gap-2 py-2 text-xs">
+        <dt className="text-slate-400">{label}</dt>
+        <dd className="font-semibold tabular-nums text-slate-100">{value ?? "—"}</dd>
+      </div>)}
+    </dl>
+    <p className="mt-3 text-xs leading-5 text-slate-400">Sector changes are withheld because the reporting managers differ between quarters.</p>
+  </Panel>;
+}
+
 function NetPositionChangeBySector({ rows }: { rows: ProfileSectorPeriod[] }) { const movements = sectorMovements(rows).slice(0, 8); return <CongressNetSectorBars rows={movements.map((item) => ({ sector: item.label, current_value: item.value }))} />; }
-function InstitutionalActivityOverTime({ rows }: { rows: InstitutionalActivityPeriod[] }) { const periods = rows.slice(-8); return <WalnutActivityBarChart data={periods.map((row) => ({ label: row.period, positive: Number(row.position_increase_value ?? 0), negative: Math.min(0, Number(row.position_decrease_value ?? 0)), line: Number(row.total_positions ?? 0) }))} ariaLabel="Quarterly institutional position increases, decreases, and total positions" positiveLabel="Position increases" negativeLabel="Position decreases" lineLabel="Total positions" height={208} valueFormat="currencyCompact" lineValueFormat="number" />; }
+function InstitutionalActivityOverTime({ rows }: { rows: InstitutionalActivityPeriod[] }) { const periods = rows.filter((row) => row.position_increase_value !== null && row.position_decrease_value !== null).slice(-8); return <WalnutActivityBarChart data={periods.map((row) => ({ label: row.period, positive: Number(row.position_increase_value ?? 0), negative: Math.min(0, Number(row.position_decrease_value ?? 0)), line: Number(row.total_positions ?? 0) }))} ariaLabel="Quarterly institutional position increases, decreases, and total positions" positiveLabel="Position increases" negativeLabel="Position decreases" lineLabel="Total positions" height={208} valueFormat="currencyCompact" lineValueFormat="number" />; }
 function InsiderNetSectorBars({ rows }: { rows: NonNullable<InsidersOverviewResponse["sector_net_activity"]> }) { return <CongressNetSectorBars rows={rows} />; }
 function SectorMomentum({ rows }: { rows: ProfileSectorPeriod[] }) { const movements = sectorMovements(rows); return !movements.length ? <p className="py-8 text-sm text-slate-400">No comparable sector periods are available.</p> : <div className="space-y-2.5">{movements.slice(0, 8).map((item) => <div key={item.label} className="grid grid-cols-[minmax(0,1fr)_3.5rem] items-center gap-3 text-xs"><span className="truncate text-slate-300">{item.label}</span><span className={`text-right font-semibold tabular-nums ${item.value >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{item.value >= 0 ? "+" : ""}{formatMoney(item.value)}</span></div>)}</div>; }
 function SectorMovers({ rows }: { rows: ProfileSectorPeriod[] }) { const movements = sectorMovements(rows); return !movements.length ? <p className="py-8 text-sm text-slate-400">No comparable sector periods are available.</p> : <div><div className="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] gap-2 border-b border-white/10 pb-2 text-[10px] font-semibold uppercase tracking-[.13em] text-slate-500"><span>Rank</span><span>Sector</span><span className="text-right">Change</span></div><div className="divide-y divide-white/5">{movements.slice(0, 6).map((item, index) => <div key={item.label} className="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] gap-2 py-2.5"><span className="text-xs text-slate-500">{index + 1}</span><div className="min-w-0"><span className="block truncate text-xs text-slate-300">{item.label}</span><div className="mt-1.5 h-1 overflow-hidden rounded bg-slate-800"><div className="h-full rounded" style={{ width: `${Math.max(5, item.share * 100)}%`, backgroundColor: item.value >= 0 ? "#42d3a7" : "#fb7185" }} /></div></div><span className={item.value >= 0 ? "text-right text-xs font-semibold tabular-nums text-emerald-300" : "text-right text-xs font-semibold tabular-nums text-rose-300"}>{item.value >= 0 ? "+" : ""}{formatMoney(item.value)}</span></div>)}</div></div>; }

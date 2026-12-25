@@ -5191,6 +5191,12 @@ def profiles_institutions_overview(
         return prefetch_response
     entitlements = current_entitlements(request, db)
     include_details = entitlements.has_feature("institutional_feed")
+    # A pinned report has its own freshness checks. Keep the legacy cache
+    # separate for immediate rollback and for historical and locked requests.
+    from app.services.institutional_dashboard import published
+    dashboard = published(db, year, quarter, include_details)
+    if dashboard is not None:
+        return dashboard
     return _cached_profile_overview_response(
         db,
         ("profiles_institutions_overview", year, quarter, include_details),
