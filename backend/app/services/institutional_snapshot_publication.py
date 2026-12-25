@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.services.feed_source_control import writer_transaction
 from app.services.institutional_snapshot import (
-    BOUNDARY, CANARY, DirectFeedPublication, STATUS, file_id, require,
+    BOUNDARY, CANARY, DirectFeedPublication, STATUS, require,
 )
 
 # Same source fence as the isolated 13F worker, without importing its parser or DDL.
@@ -113,6 +113,7 @@ def transact(engine, cat, token, docs, *, permit, expanded=False, reverse=None):
             "Invalid page")
     require(expanded is True or tuple(ids)==CANARY, "Outside canary")
     require(reverse is None or set(reverse)==set(ids), "Incomplete reversal")
+    require(set(ids) <= cat.added, "Outside supplement")
     targets = [cat.docs[i] for i in ids]
     require(permit("admission") is True, "Missing permit")
     with Session(engine) as db:
@@ -122,7 +123,7 @@ def transact(engine, cat, token, docs, *, permit, expanded=False, reverse=None):
         with writer_transaction(db,"sec_13f","sec_edgar") as control:
             require(control.generation==1 and control.publish_since.isoformat()==BOUNDARY,"Control changed")
             require(_token(db)==token, "Source fence changed")
-            require(cat.identity==file_id(cat.file), "Package changed")
+            require(cat.intact(), "Package changed")
             hashes = db.execute(text("""
                 select d.id,encode(sha256(r.source_bytes),'hex') from direct_feed_documents d
                 join direct_feed_revisions r on r.document_id=d.id and r.content_hash=d.content_hash
@@ -150,7 +151,7 @@ def transact(engine, cat, token, docs, *, permit, expanded=False, reverse=None):
                 require(set(receipts)==set(ids), "Incomplete receipt page")
             db.execute(text("""LOCK TABLE direct_feed_documents,direct_feed_revisions,
                 prepared_13f_parses,direct_13f_queue,institutional_filings IN SHARE MODE NOWAIT"""))
-            require(_token(db)==token and cat.identity==file_id(cat.file), "Evidence changed")
+            require(_token(db)==token and cat.intact(), "Evidence changed")
             _destination(db, targets)
             require(permit("before_commit") is True, "Permit revoked")
     return receipts

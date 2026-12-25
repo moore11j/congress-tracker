@@ -1,3 +1,4 @@
+FROM registry.fly.io/congress-tracker-api@sha256:baf4b171bf40e67e446cc81afd9a595850e99e5b025e5d8ae4044fe22f6efaed AS supplement
 FROM registry.fly.io/congress-tracker-api@sha256:21c33791934789efb323997104f883cc78afe9e926b5323a91dca4ad41b92869 AS verified
 FROM python:3.12-slim-trixie AS wheels
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -56,6 +57,8 @@ RUN sed -i 's/\r$//' /app/crontab /app/scripts/*.sh
 # Verify backfill module exists in deployed package
 RUN python -c "import app.backfill_events_from_trades"
 
+COPY --from=supplement --chmod=0444 /holdings/20ed19be8f17c25167ab85e4f66072cd1676171698c19466eb2ba64056fd8eec.sqlite /opt/walnut/holdings/84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0/20ed19be8f17c25167ab85e4f66072cd1676171698c19466eb2ba64056fd8eec.sqlite
+RUN echo "20ed19be8f17c25167ab85e4f66072cd1676171698c19466eb2ba64056fd8eec  /opt/walnut/holdings/84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0/20ed19be8f17c25167ab85e4f66072cd1676171698c19466eb2ba64056fd8eec.sqlite" | sha256sum -c -
 COPY --from=verified --chmod=0444 /holdings/ /opt/walnut/holdings/84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0/
 ENV WALNUT_13F_HOLDINGS_DIR=/opt/walnut/holdings/84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0
 RUN test "$(sha256sum /opt/walnut/holdings/84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0/84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0.sqlite | cut -d' ' -f1)" = "84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0" && test "$(sha256sum /opt/walnut/holdings/84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0/sources.json | cut -d' ' -f1)" = "a83b6f3ce1cfe472eaefd093b70d2da4fbeb395ede0ca533213733349a52fd88" && chmod 0555 /opt/walnut /opt/walnut/holdings /opt/walnut/holdings/84547de76f968d09e6adf918aa083f294f69cdb8239ce8802574f0c15db7baa0
