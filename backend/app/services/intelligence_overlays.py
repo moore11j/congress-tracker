@@ -109,6 +109,16 @@ def get_institutional_activity_summaries_for_symbols(
     lookback_days: int = DEFAULT_INSTITUTIONAL_ACTIVITY_LOOKBACK_DAYS,
     feature_enabled: bool = True,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    import os
+    if feature_enabled and os.getenv("WALNUT_MATCHED_13F") == "1":
+        from app.services.institutional_factor import lookup
+        normalized = sorted({s for raw in symbols if (s := normalize_symbol(raw))})
+        projected = lookup(db, normalized, lookback_days) if normalized else None
+        if projected is None:
+            return {s: unavailable_institutional_summary(s, status="unavailable")
+                    for s in normalized}, {"enabled": True, "status": "unavailable"}
+        return {s: projected.get(s) or unavailable_institutional_summary(s, status="no_data")
+                for s in normalized}, {"enabled": True, "status": "ok"}
     return get_13f_activity_summaries_for_symbols(
         db,
         symbols,

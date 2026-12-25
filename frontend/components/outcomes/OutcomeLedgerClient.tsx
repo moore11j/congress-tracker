@@ -110,6 +110,7 @@ function formatPercent(value?: number | null, { signed = true }: { signed?: bool
 }
 
 function outcomeValueLabel(outcome?: OutcomeHorizonResult) {
+  if (outcome?.status === "under_review") return "Under review";
   if (outcome?.status === "matured" && typeof outcome.return_pct === "number") return formatPercent(outcome.return_pct);
   return "-";
 }
@@ -1394,6 +1395,8 @@ export function OutcomeLedgerClient({
     if (canUseServerSummary && summary) {
       return {
         completedEvents: summary.completed_events,
+        review: summary.under_review_events ?? 0,
+        benchmarkAccuracy: summary.benchmark_accuracy ?? null,
         accuracy: summary.accuracy,
         accuracyReliable: summary.directional_sample_count >= minimumHeadlineDirectionalSamples,
         directionalSampleCount: summary.directional_sample_count,
@@ -1420,15 +1423,18 @@ export function OutcomeLedgerClient({
         typeof outcome.directional_return_pct === "number" &&
         Number.isFinite(outcome.directional_return_pct) &&
         typeof outcome.spy_return_pct === "number" &&
-        Number.isFinite(outcome.spy_return_pct),
+        Number.isFinite(outcome.spy_return_pct) &&
+        typeof outcome.directional_excess_return_pct === "number" &&
+        Number.isFinite(outcome.directional_excess_return_pct),
     );
     const averageDirectionalReturn = average(directionalReturns);
-    const averageBenchmarkedDirectionalReturn = average(benchmarkedDirectionalOutcomes.map((outcome) => outcome.directional_return_pct as number));
     const averageSpyReturn = average(benchmarkedDirectionalOutcomes.map((outcome) => outcome.spy_return_pct as number));
-    const averageDirectionalExcessReturn =
-      averageBenchmarkedDirectionalReturn !== null && averageSpyReturn !== null ? Number((averageBenchmarkedDirectionalReturn - averageSpyReturn).toFixed(2)) : null;
+    const averageDirectionalExcessReturn = average(benchmarkedDirectionalOutcomes.map((o) => o.directional_excess_return_pct as number));
+    const relative = benchmarkedDirectionalOutcomes.filter(o => typeof o.benchmark_directionally_correct === "boolean");
     return {
       completedEvents: maturedForHorizon.length,
+      review: filteredSnapshotItems.filter(s => outcomeFor(s, horizonFilter)?.status === "under_review").length,
+      benchmarkAccuracy: relative.length ? Math.round(100 * relative.filter(o => o.benchmark_directionally_correct).length / relative.length) : null,
       accuracy,
       accuracyReliable,
       directionalSampleCount: directionalForHorizon.length,
@@ -1611,7 +1617,7 @@ export function OutcomeLedgerClient({
               value={formatPercent(outcomeMetrics.averageDirectionalExcessReturn)}
               detail={
                 outcomeMetrics.benchmarkedEvents
-                  ? `Average scored return minus average SPY ${formatPercent(outcomeMetrics.averageSpyReturn)} (${outcomeMetrics.benchmarkedEvents} events)`
+                  ? `Signed stock return relative to SPY · ${outcomeMetrics.benchmarkedEvents} events${outcomeMetrics.benchmarkAccuracy == null ? "" : ` · ${outcomeMetrics.benchmarkAccuracy}% beat the benchmark in the predicted direction`}`
                   : `Pending SPY benchmark samples at ${horizonFilter}`
               }
             />
@@ -1643,7 +1649,7 @@ export function OutcomeLedgerClient({
               Premarket events use that session&apos;s official open; events at or after 9:30 a.m. New York time use the next trading session&apos;s official open.
             </p>
             <p className="mt-2">
-              The 7D, 30D, 90D, 180D, and 365D labels are calendar-day targets measured from the executable entry session. Each uses the first valid market close on or after the target date. SPY uses the identical entry and exit sessions. Returns are split-adjusted price returns; dividends are excluded.
+              Accuracy counts price rises for bullish calls and declines for bearish calls. Flat prices count as misses. SPY is graded separately. {outcomeMetrics.review} {horizonFilter} observations under review are excluded. The 7D, 30D, 90D, 180D, and 365D labels are calendar-day targets measured from the executable entry session. Each uses the first valid market close on or after the target date. SPY uses the identical entry and exit sessions. Returns are split-adjusted price returns; dividends are excluded.
             </p>
           </section>
             </>

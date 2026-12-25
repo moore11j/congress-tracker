@@ -1,5 +1,6 @@
 """Serve a pinned quarterly report. Never scan positions in an HTTP request."""
 import hashlib
+from functools import lru_cache
 import json
 import logging
 import os
@@ -14,7 +15,7 @@ from app.models import InstitutionalFiling
 from app.services import institutional_snapshot as snapshot
 from app.services.institutional_activity import _canonical_filing_sort_key
 
-VERSION = "walnut-institutions-2026-q3-v1"
+VERSION = "walnut-institutions-2026-q3-v2"
 PIN = "WALNUT_13F_DASHBOARD_SHA256"
 _lock = threading.Lock()
 _verified = None
@@ -30,17 +31,18 @@ def inventory(db, cat):
                         .order_by(InstitutionalFiling.report_year.desc(),
                                   InstitutionalFiling.report_quarter.desc()).limit(1)).first()
     filings = db.scalars(select(InstitutionalFiling).options(load_only(
-        InstitutionalFiling.id, InstitutionalFiling.cik, InstitutionalFiling.report_quarter,
+        InstitutionalFiling.id, InstitutionalFiling.report_year, InstitutionalFiling.cik, InstitutionalFiling.report_quarter,
         InstitutionalFiling.is_amendment, InstitutionalFiling.form_type, InstitutionalFiling.filing_date,
         InstitutionalFiling.accession_number, InstitutionalFiling.updated_at)).where(
-        InstitutionalFiling.report_year == 2026, InstitutionalFiling.report_quarter.in_((2, 3)),
+        InstitutionalFiling.report_year.between(2024, 2026),
+        (InstitutionalFiling.report_year * 4 + InstitutionalFiling.report_quarter).between(8099, 8107),
         InstitutionalFiling.superseded_by.is_(None),
     )).all()
     native = {}
     for f in filings:
         if (f.form_type or "").upper().startswith("13F-NT"):
             continue
-        key = (f.cik.zfill(10), f.report_quarter)
+        key = (f.cik.zfill(10), (f.report_year - 2026) * 4 + f.report_quarter)
         if key not in native or _canonical_filing_sort_key(f) > _canonical_filing_sort_key(native[key]):
             native[key] = f
     signature = digest([VERSION, tuple(latest or ()), sorted((f.doc, f.artifact, f.source, f.metadata) for f in active),
@@ -67,9 +69,16 @@ def counters(db):
 
 
 def published(db, year, quarter, include_details):
+    if not (include_details and year in (None, 2026) and quarter in (None, 3)):
+        return None
+    report = verified_report(db)
+    return report["payload"] if report else None
+
+
+def verified_report(db):
     global _verified
     pin = os.getenv(PIN)
-    if not (pin and include_details and year in (None, 2026) and quarter in (None, 3)):
+    if not pin:
         return None
     if len(pin) != 64 or any(c not in "0123456789abcdef" for c in pin):
         return None
@@ -78,13 +87,13 @@ def published(db, year, quarter, include_details):
         if not cat:
             return None
         path = Path(os.getenv("WALNUT_13F_DASHBOARD_DIR", "/opt/walnut/dashboard")) / (pin + ".json")
-        if path.is_symlink() or path.stat().st_size > 512_000:
+        if path.is_symlink() or path.stat().st_size > 8_000_000:
             return None
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != pin:
             return None
-        report = json.loads(raw)
-        if report["schema"] != VERSION or report["payload"]["status"] != "ok":
+        report = _load_pinned(raw)
+        if not report:
             return None
         state = counters(db)
         if report["positions_version"] != state["institutional_positions"]:
@@ -96,7 +105,15 @@ def published(db, year, quarter, include_details):
                     _verified = None
                     return None
                 _verified = (key, time.monotonic() + 300)
-        return report["payload"]
+        return report
     except (ValueError, KeyError, OSError, TypeError):
         logging.getLogger(__name__).warning("Quarterly report unavailable, using baseline")
         return None
+
+
+@lru_cache(maxsize=1)
+def _load_pinned(raw):
+    report = json.loads(raw)
+    if report["schema"] != VERSION or report["payload"]["status"] != "ok":
+        return None
+    return report

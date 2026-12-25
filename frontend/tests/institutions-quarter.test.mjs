@@ -54,7 +54,7 @@ test("Q3 labels matched managers and discloses value coverage", () => {
   assert.ok(html.includes(data.matched_institutions.toLocaleString("en-US") + " managers reported holdings in both quarters"));
   assert.ok(html.includes(data.matched_coverage_pct.toFixed(1) + "% of Q2"));
   assert.match(html, /prior reported value/);
-  assert.doesNotMatch(html, /ingestion is incomplete|NaN|undefined%|Infinity/);
+  assert.doesNotMatch(html, /ingestion is incomplete|\bNaN\b|undefined%|Infinity/);
   if (data.top_institutions.length) assert.ok(html.includes(data.top_institutions[0].href));
 });
 
@@ -78,8 +78,24 @@ test("unequal reporting populations never render implied sector trades", () => {
   assert.match(html, /Reported value by sector/i);
   assert.match(html, /Reporting coverage/i);
   assert.match(html, /Sector changes are withheld/);
-  assert.doesNotMatch(html, /Net position change by sector|Top moving sectors|NaN|undefined%/i);
+  assert.doesNotMatch(html, /Net position change by sector|Top moving sectors|\bNaN\b|undefined%/i);
   const legacy = render({ ...input, holdings_as_of: undefined, latest_available_is_comparable: false });
   assert.match(legacy, /Net position change by sector/i);
   assert.doesNotMatch(legacy, /Sector changes are withheld/);
+});
+
+
+test("eight visible quarters include comparison denominators and default to the latest sector period", () => {
+  const periods = ["Q4 2024", "Q1 2025", "Q2 2025", "Q3 2025", "Q4 2025", "Q1 2026", "Q2 2026", "Q3 2026"];
+  const html = render({ ...data, continuous_managers: 12,
+    sector_exposure: periods.map(period => ({ period, segments: [{label: "Energy", value: 100, percent: 100}] })),
+    institutional_activity_over_time: periods.map((period,i) => ({ period, tracked_institutions: 500+i,
+      portfolio_value: 999+i, matched_portfolio_value: 100+i, total_positions: 100,
+      comparison_managers: 400, position_increase_count: 10, position_decrease_count: 5,
+      position_increase_value: 50, position_decrease_value: -10, net_value_change: 40 })),
+  });
+  for (const q of periods) assert.ok(html.includes(q + " sector exposure"));
+  assert.match(html, /aria-pressed="true" aria-label="Q3 2026 sector exposure"/);
+  assert.equal((html.match(/scope="row"/g) ?? []).length, 8);
+  assert.doesNotMatch(html, /\bNaN\b|Infinity|undefined%/);
 });

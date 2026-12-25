@@ -310,6 +310,7 @@ export type ProfileSectorPeriod = {
 };
 
 export type InstitutionalActivityPeriod = {
+  comparison_managers?: number;
   matched_portfolio_value?: number;
   period: string;
   position_increase_value: number | null;
@@ -389,6 +390,7 @@ export type InstitutionsOverviewResponse = {
   top_institutions: Array<Record<string, unknown>>;
   position_changes: Array<Record<string, unknown>>;
   sector_exposure: ProfileSectorPeriod[];
+  continuous_managers?: number;
   institutional_activity_over_time?: InstitutionalActivityPeriod[];
   most_widely_held: Array<Record<string, unknown>>;
   largest_new_positions: Array<Record<string, unknown>>;
@@ -8513,6 +8515,8 @@ export type OutcomeLedgerSummary = {
   verified_events?: number;
   pending_events?: number;
   missing_price_events?: number;
+  under_review_events?: number;
+  benchmark_accuracy?: number | null;
   completed_events: number;
   directional_sample_count: number;
   accuracy: number | null;
@@ -8590,6 +8594,8 @@ export type OutcomeSnapshot = {
 };
 
 export type OutcomeHorizonResult = {
+  benchmark_directionally_correct?: boolean | null;
+  review_reason?: string;
   status: "matured" | "pending" | "missing_price" | "missing_reference_price" | string;
   horizon_days: number;
   target_date?: string | null;
