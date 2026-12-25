@@ -189,25 +189,30 @@ def decode_bundle(bundle):
                 columns = [c[0] for c in result.description]
                 if 'chamber' not in columns or 'docId' not in columns or 'filingDate' not in columns:
                     raise ValueError('Snapshot columns missing')
+                chamber_index = columns.index('chamber')
                 count = 0
                 while batch := result.fetchmany(256):
                     count += len(batch)
                     if count > MAX_TABLE_ROWS:
                         raise ValueError('Partition row budget exceeded')
                     for values in batch:
+                        # Count every source row, but only materialize Senate
+                        # evidence. House records use a separate official feed.
+                        chamber = values[chamber_index]
+                        if chamber == 'house':
+                            continue
+                        if chamber != 'senate':
+                            raise ValueError('Unknown disclosure chamber')
                         serialized = json.dumps(dict(zip(columns, values)), default=str, allow_nan=False)
                         decoded_bytes += len(serialized.encode())
                         if decoded_bytes > MAX_TOTAL:
                             raise ValueError('Decoded byte budget exceeded')
                         row = _json(serialized)
-                        if row['chamber'] not in ('senate', 'house'):
-                            raise ValueError('Unknown disclosure chamber')
-                        if row['chamber'] == 'senate':
-                            if str(row['filingDate'])[:4] != str(inventory[public_path]['year']):
-                                raise ValueError('Disclosure year disagrees with partition')
-                            decoded[table].append(row)
-                            if len(decoded[table]) > MAX_TABLE_ROWS:
-                                raise ValueError('Senate row budget exceeded')
+                        if str(row['filingDate'])[:4] != str(inventory[public_path]['year']):
+                            raise ValueError('Disclosure year disagrees with partition')
+                        decoded[table].append(row)
+                        if len(decoded[table]) > MAX_TABLE_ROWS:
+                            raise ValueError('Senate row budget exceeded')
     filings = decoded['political_filings']
     if not filings or len(filings) > MAX_FILINGS:
         raise ValueError('Empty or oversized Senate filing scope')
