@@ -385,7 +385,9 @@ def fetch_award_transaction_history(
             "award_id": cleaned_award_id,
             "page": page,
             "limit": max(1, min(int(limit or 5000), 5000)),
-            "sort": "action_date",
+            # Same-day actions can move between date-sorted pages. Page the
+            # fallback by modification, still requiring distinct source IDs.
+            "sort": "modification_number" if reduced else "action_date",
             "order": "desc",
         }
         try:
@@ -437,6 +439,9 @@ def fetch_award_transaction_history(
             break
         page += 1
 
+    if reduced:
+        # Consumers expect newest actions first, including on fallback.
+        rows.sort(key=lambda row: str(row.get("action_date") or ""), reverse=True)
     return rows
 
 

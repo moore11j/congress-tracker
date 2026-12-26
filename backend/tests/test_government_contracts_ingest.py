@@ -947,3 +947,35 @@ def test_reduced_history_handles_long_awards_without_relaxing_explicit_caps(monk
         with pytest.raises(ValueError, match="Incomplete"):
             gc.fetch_award_transaction_history("TEST", client=client)
         assert calls[-1] == (40, 125)
+
+
+def test_reduced_history_pages_by_modification_and_restores_date_order(monkeypatch):
+    from unittest.mock import Mock
+    import requests
+    from app.ingest import government_contracts as gc
+
+    calls = []
+    monkeypatch.setattr(gc.time_module, "sleep", lambda seconds: None)
+
+    def fetch(self, url, **kwargs):
+        query = kwargs["json"]
+        calls.append((query["page"], query["sort"], query["order"]))
+        if query["limit"] == 5000:
+            raise requests.exceptions.ChunkedEncodingError("truncated")
+        first = query["page"] == 1
+        # Date pagination repeats a boundary ID. Modification order returns
+        # every ID once, including a late correction with a newer date.
+        ids = range(125) if first else [125 if query["sort"] == "modification_number" else 124]
+        response = Mock()
+        response.json.return_value = {
+            "results": [{"id": i, "action_date": "2026-12-23" if i == 125 else "2026-12-20"} for i in ids],
+            "page_metadata": {"page": query["page"], "hasNext": first},
+        }
+        return response
+
+    monkeypatch.setattr(requests.Session, "post", fetch)
+    with gc.SpendingSession(float("inf")) as client:
+        rows = gc.fetch_award_transaction_history("TEST", client=client)
+    assert calls == [(1, "action_date", "desc"), (1, "modification_number", "desc"),
+                     (2, "modification_number", "desc")]
+    assert [row["id"] for row in rows] == [125, *range(125)]
