@@ -189,18 +189,6 @@ export function EnhancedInstitutionDashboard({ data, period }: { data: Instituti
       <SecHoldings report={market} history={fixed} />
       {fixed ? <FixedHoldings history={fixed} /> :
         <p role="status" className="text-sm text-slate-300">Position analysis is unavailable for this report.</p>}
-      <section className="relative z-10 space-y-3 border-t border-slate-700 pt-5">
-        <h2 className="text-xl font-semibold text-white">Walnut manager profiles</h2>
-        <p className="text-sm text-slate-300">Published position details for {data.latest_available_institution_count?.toLocaleString("en-US")} managers.
-          Recent filings can arrive after the SEC archive cutoff.</p>
-        <DataTable title="Recent filings and leading holdings"
-          rows={data.recent_filings.map(r => r.symbol === "SPLG" ? {...r, symbol:null} : r)}
-          columns={[["name","Institution","link"],["symbol","Ticker","ticker"],["company","Issuer"],["value","Holding value","currency"],["filing_date","Filed","filed"]]} />
-        <details className="rounded-xl border border-slate-700/70 p-4">
-          <summary className="cursor-pointer text-sm text-emerald-300">Open manager profiles with published position details</summary>
-          <DataTable title="Managers with position details" rows={data.top_institutions} showRank columns={[["name", "Institution", "link"], ["portfolio_value", "Published value", "currency"], ["positions", "Positions", "number"]]} />
-        </details>
-      </section>
     </main>;
   }
   return <ProfileDashboard

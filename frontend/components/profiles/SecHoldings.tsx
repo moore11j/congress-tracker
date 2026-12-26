@@ -117,20 +117,6 @@ export function SecHoldings({ report, history }: { history?: FixedHistory | null
           <td className="px-2">{count(m.positions)}</td><td className="px-2"><a className="text-emerald-300 hover:underline" href={filingUrl(m)}>{m.accession} ↗</a></td>
         </tr>)}</tbody>
       </table></div>
-      <details className="mt-4 text-xs leading-5 text-slate-300">
-        <summary className="cursor-pointer text-emerald-300">Check the eight quarterly totals against filing entries</summary>
-        <p className="my-2">Full report values come from SEC summary pages. Restatements replace earlier reports. Supplemental additions and notices are excluded. Shared positions can appear in multiple portfolios. Totals include reported options and can exceed the value of unique securities held.</p>
-        <p>The last two columns include only reports whose entry counts and dollar sums both match the SEC information tables exactly.</p>
-        <div className="overflow-x-auto"><table className="mt-2 w-full whitespace-nowrap text-right tabular-nums">
-          <thead><tr>{["Quarter", "Reporters", "Reported value", "Exact matches", "Value of matches"].map(key =>
-            <th key={key} scope="col" className="px-2 py-2 first:text-left">{key}</th>)}</tr></thead>
-          <tbody>{quarters.map(q => <tr key={q.period} title={q.period + " · " + money(q.value) + " · " + count(q.reporters) + " managers"} className="border-t border-white/10">
-            <th scope="row" className="px-2 py-2 text-left">{q.period}</th>
-            {[count(q.reporters), money(q.value), count(q.reconciled), money(q.reconciled_value)].map((v,i) =>
-              <td className="px-2" key={i}>{v}</td>)}
-          </tr>)}</tbody>
-        </table></div>
-      </details>
     </section>
   </div>;
 }

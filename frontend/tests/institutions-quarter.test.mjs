@@ -125,7 +125,7 @@ test("the SEC view uses all full reports for eight periods and links each leader
     assert.ok(html.includes("$80,434,537,228,445 across 8,881 managers"));
     assert.match(html, /BlackRock, Inc\./);
     assert.ok(html.includes("$6,791,591,104,981"));
-    assert.ok(html.includes(filings.latest_available_institution_count.toLocaleString("en-US") + " managers"));
+    assert.doesNotMatch(html, /Walnut manager profiles|Recent filings and leading holdings|Open manager profiles/i);
   }
 });
 
@@ -154,13 +154,13 @@ const realPanel = { ...filings, fixed_history: history, recent_filings: [
     filing_date: "2026-12-15", value: 22470406 },
 ] };
 
-test("animated SEC snapshot, seven fixed series, eight dates, stable coverage and distinct manager/ticker destinations", () => {
+test("animated SEC snapshot, six fixed series, eight dates and a streamlined institutional page", () => {
   const html = render(realPanel);
   assert.match(html, /4,800 recurring managers/);
-  assert.equal((html.match(/data-trend=/g) ?? []).length, 7);
-  assert.equal((html.match(/class="walnut-quarter-reveal"/g) ?? []).length, 8);
+  assert.equal((html.match(/data-trend=/g) ?? []).length, 6);
+  assert.equal((html.match(/class="walnut-quarter-reveal"/g) ?? []).length, 7);
   const charts = [...html.matchAll(/<svg [^>]*aria-label="([^"]+ by quarter)"[^>]*>(.*?)<\/svg>/gs)];
-  assert.equal(charts.length, 8);
+  assert.equal(charts.length, 7);
   for (const [, , svg] of charts) {
     assert.equal((svg.match(/<circle /g) ?? []).length, 8);
     assert.equal(svg.match(/<polyline .*?points="([^"]+)"/)?.[1].split(" ").length, 8);
@@ -176,20 +176,19 @@ test("animated SEC snapshot, seven fixed series, eight dates, stable coverage an
   assert.ok(charts.find((item) => item[1] === "Price effect by quarter")[2].includes('stroke-dasharray="3 4"'));
   for (const q of history.quarters) {
     assert.ok(html.includes(q.period + " · $" + q.value.toLocaleString("en-US")));
-    for (const cents of [q.quantity, q.price, q.unattributed]) {
+    for (const cents of [q.quantity, q.price]) {
       assert.ok(html.includes(q.period + " · " + (cents / 100).toLocaleString("en-US", {
         style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 2,
       })));
     }
   }
   assert.match(html, /651,810/);
-  assert.match(html, /Q2 2026 analysis/);
-  assert.match(html, /SpaceX accounts/);
-  assert.match(html, /Listing and coverage changes/);
+  assert.doesNotMatch(html, /unresolved|unallocated|unattributed|reconciliation|Q2 2026 analysis|Q2 exceptions|Check the eight quarterly totals|Exact dollar changes/i);
+  assert.doesNotMatch(html, /Walnut manager profiles|Recent filings and leading holdings|Open manager profiles|Managers with position details|Morrissey|0001867057|2026-12-15/i);
+  assert.match(html, /Reported value change by quarter/);
   assert.match(html, /568,075/);
-  assert.match(html, /\/ticker\/SPYM/);
-  assert.match(html, /\/institution\/0001867057/);
-  assert.match(html, /2026-12-15/);
+  assert.match(html, /href="\/ticker\/NVDA"/);
+  assert.match(html, /Sector exposure/);
   assert.doesNotMatch(html, /351,132|317,586|154\.7B|SPLG|\/ticker\/PS"|\/ticker\/EQR"|NaN|undefined%/);
   for (const row of history.quarters) {
     assert.ok(html.includes(row.up.toLocaleString("en-US")));
