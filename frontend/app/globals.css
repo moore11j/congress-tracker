@@ -147,6 +147,17 @@ body {
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .walnut-quarter-reveal {
+    animation: walnut-quarter-draw 680ms cubic-bezier(.22, 1, .36, 1) both;
+  }
+}
+
+@keyframes walnut-quarter-draw {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+
 @keyframes walnut-chart-fade {
   from { opacity: 0; }
   to { opacity: 1; }

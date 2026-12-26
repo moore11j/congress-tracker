@@ -176,10 +176,14 @@ export function EnhancedInstitutionDashboard({ data, period }: { data: Instituti
       ? [{ label: row.period, value: row.portfolio_value }] : []);
   if (market && market.quarters[7].period === period) {
     const fixed = fixedHistory(data);
-    return <main className="relative min-w-0 space-y-4 overflow-hidden pb-4">
+    return <main className="relative min-w-0 space-y-3 overflow-hidden pb-4">
       <OverviewGlow />
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 py-2">
-        <h1 className="text-3xl font-semibold text-white md:text-4xl">Institutional Holdings</h1>
+      <header className="relative z-10 flex flex-wrap items-end justify-between gap-3 pt-2">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[.28em] text-emerald-300">Institutions</p>
+          <h1 className="mt-2 text-3xl font-semibold text-white md:text-4xl">Institutional Holdings</h1>
+          <p className="mt-2 text-sm text-slate-300">Track reported 13F holdings and compare changes in shares and prices across eight quarters.</p>
+        </div>
         <PeriodBadge label={period} />
       </header>
       <SecHoldings report={market} history={fixed} />
