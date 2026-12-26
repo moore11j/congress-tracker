@@ -102,7 +102,14 @@ class Catalog:
         if (folder / (extra.VERSION + ".sqlite")).exists():
             extra.load(self, folder, Filing, native, file_id)
 
+        self.expanded_docs = frozenset()
+        path = folder / (extra.EXPANSION + ".sqlite")
+        if path.exists():
+            extra.load_expansion(self, path, Filing, native, file_id)
+
     def intact(self):
+        if self.expanded_docs and self.expansion.extra_identity != file_id(self.expansion.extra):
+            return False
         return self.identity == file_id(self.file) and (not self.added or self.extra_identity == file_id(self.extra))
 
     def connect(self):
@@ -155,6 +162,8 @@ class Catalog:
         return (day or "")>filing.day or (period or "")>filing.period
 
     def positions(self,f,offset,limit):
+        if f.doc in getattr(self, 'expanded_docs', ()):
+            return extra.positions(self.expansion, f, offset, limit, file_id)
         if f.doc in self.added:
             return extra.positions(self,f,offset,limit,file_id)
         with self.connect() as conn:
@@ -205,8 +214,9 @@ def profile(db,cik):
         return native.holder_profile(db,cik)
     data=native.holder_payload(holder) if holder else dict(cik=normal,holder_name=cat.names[f.doc],
         holder_type=None,is_passive_like=False,quality_score=None)
-    if f.doc in cat.added:
-        with extra.connect(cat,file_id) as conn:
+    if f.doc in cat.added or f.doc in getattr(cat, 'expanded_docs', ()):
+        layer = cat.expansion if f.doc in getattr(cat, 'expanded_docs', ()) else cat
+        with extra.connect(layer,file_id) as conn:
             value,n=conn.execute("select sum(value_usd),count(*) from positions where filing_id=?",(f.doc,)).fetchone()
     else:
         with cat.connect() as conn:

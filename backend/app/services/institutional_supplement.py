@@ -1,8 +1,10 @@
 """Pinned, separate holdings overlay. Existing receipts keep their original digest."""
 import hashlib
 import sqlite3
+from types import SimpleNamespace
 from contextlib import closing
 
+EXPANSION = "a346365f8fd3e1535aa7d82a879c7e1abfd7af96bdcef6ee14bf3ea216db3b65"
 VERSION = "20ed19be8f17c25167ab85e4f66072cd1676171698c19466eb2ba64056fd8eec"
 
 
@@ -57,3 +59,33 @@ def positions(cat, f, offset, limit, file_id):
                               ownership_pct=None, report_year=f.year, report_quarter=f.quarter, filing_date=f.day,
                               source_line=r["seq"], quantity_unit=r["unit"]))
         return items
+
+
+def load_expansion(cat, path, Filing, native, file_id):
+    """Attach the third, independently pinned package without changing older receipts."""
+    require(not path.is_symlink() and cat.added, "Missing prior supplement or indirect expansion")
+    layer = SimpleNamespace(extra=path, extra_identity=file_id(path))
+    with path.open("rb") as stream:
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == EXPANSION, "Expansion hash")
+    occupied = {(f.cik.lstrip("0"), f.year, f.quarter) for f in cat.docs.values()}
+    prior = {f.accession for f in cat.docs.values()}
+    staged = {}
+    with connect(layer, file_id) as conn:
+        for row in conn.execute("select * from filings"):
+            f = Filing(*tuple(row)[:-1], artifact=EXPANSION)
+            key = (f.cik.lstrip("0"), f.year, f.quarter)
+            require(f.doc not in cat.docs and f.doc not in staged and key not in occupied
+                    and f.accession not in prior, "Expansion collision")
+            require(cat.sources.get(f.doc) == (f.source, f.metadata) and f.count > 0
+                    and (f.year, f.quarter, f.period) == (2026, 3, "2026-09-30"), "Expansion source")
+            occupied.add(key)
+            prior.add(f.accession)
+            staged[f.doc] = (f, native.institution_display_name(f.name))
+    require(len(staged) == 1670 and sum(f.count for f, _ in staged.values()) == 1686127,
+            "Expansion scope")
+    cat.expansion = layer
+    cat.expanded_docs = frozenset(staged)
+    for i, (f, name) in staged.items():
+        cat.docs[i] = f
+        cat.names[i] = name
+        cat.managers.setdefault(f.cik, []).append(i)

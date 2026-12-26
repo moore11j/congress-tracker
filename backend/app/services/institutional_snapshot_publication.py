@@ -113,7 +113,8 @@ def transact(engine, cat, token, docs, *, permit, expanded=False, reverse=None):
             "Invalid page")
     require(expanded is True or tuple(ids)==CANARY, "Outside canary")
     require(reverse is None or set(reverse)==set(ids), "Incomplete reversal")
-    require(set(ids) <= cat.added, "Outside supplement")
+    scope = getattr(cat, "expanded_docs", None) or cat.added
+    require(set(ids) <= scope, "Outside supplement")
     targets = [cat.docs[i] for i in ids]
     require(permit("admission") is True, "Missing permit")
     with Session(engine) as db:

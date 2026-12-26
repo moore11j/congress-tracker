@@ -125,7 +125,7 @@ test("the SEC view uses all full reports for eight periods and links each leader
     assert.ok(html.includes("$80,434,537,228,445 across 8,881 managers"));
     assert.match(html, /BlackRock, Inc\./);
     assert.ok(html.includes("$6,791,591,104,981"));
-    assert.ok(html.includes("6,360 managers"));
+    assert.ok(html.includes(filings.latest_available_institution_count.toLocaleString("en-US") + " managers"));
   }
 });
 
@@ -146,4 +146,46 @@ test("a locked report never renders SEC values, sample portfolios or rankings", 
   const html = render({ ...filings, locked: true });
   assert.match(html, /Unlock institutional holdings/);
   assert.doesNotMatch(html, /sec.gov|Sample filer|BlackRock|<table|<svg|[$][0-9]/);
+});
+
+const history = JSON.parse(readFileSync("../backend/app/data/fixed_13f_2026q3.json", "utf8"));
+const realPanel = { ...filings, fixed_history: history, recent_filings: [
+  { cik: "0001867057", name: "Morrissey", href: "/institution/0001867057", symbol: "SPYM",
+    filing_date: "2026-12-15", value: 22470406 },
+] };
+
+test("all six series, eight dates, stable coverage and distinct manager/ticker destinations", () => {
+  const html = render(realPanel);
+  assert.match(html, /4,800 recurring managers/);
+  assert.equal((html.match(/data-trend=/g) ?? []).length, 6);
+  assert.equal((html.match(/<rect /g) ?? []).length, 48);
+  assert.match(html, /651,810/);
+  assert.match(html, /Q2 2026 analysis/);
+  assert.match(html, /SpaceX accounts/);
+  assert.match(html, /Listing and coverage changes/);
+  assert.match(html, /568,075/);
+  assert.match(html, /\/ticker\/SPYM/);
+  assert.match(html, /\/institution\/0001867057/);
+  assert.match(html, /2026-12-15/);
+  assert.doesNotMatch(html, /351,132|317,586|154\.7B|SPLG|\/ticker\/PS"|\/ticker\/EQR"|NaN|undefined%/);
+  for (const row of history.quarters) {
+    assert.ok(html.includes(row.up.toLocaleString("en-US")));
+    assert.ok(html.includes(row.down.toLocaleString("en-US")));
+  }
+});
+
+test("drift, stale assignments and broken reconciliations suppress the entire comparison", () => {
+  for (const mutate of [
+    h => h.q2_review.totals.price++, h => h.quarters[6].boundary++, h => h.q2_review.groups.sparse.net++, h => h.quarters.reverse(), h => h.quarters.pop(), h => h.quarters[1].managers++,
+    h => h.quarters[0].membership="wrong", h => h.quarters[4].quantity++,
+    h => h.quarters[3].up--, h => h.quarters[5].sectors.Energy++, h => h.baseline.value++,
+    h => h.widely[0].symbol="SPLG", h => h.decreases[0].quantity++, h => h.increases[0].shares=-1,
+  ]) {
+    const copy = structuredClone(realPanel);
+    mutate(copy.fixed_history);
+    const html = render(copy);
+    assert.match(html,/Position analysis is unavailable/);
+    assert.doesNotMatch(html,/data-trend|Top increased positions|Net reported value change|recurring managers/);
+  }
+  assert.doesNotMatch(render({...realPanel,locked:true}),/recurring managers|data-trend|SPYM|sec.gov/);
 });
