@@ -1,3 +1,4 @@
+import { fixedHistory, FixedHoldings } from "./FixedHoldings";
 import Link from "next/link";
 import { fullFilings, SecHoldings } from "./SecHoldings";
 import type { ReactNode } from "react";
@@ -174,39 +175,27 @@ export function EnhancedInstitutionDashboard({ data, period }: { data: Instituti
     typeof row.portfolio_value === "number" && Number.isFinite(row.portfolio_value)
       ? [{ label: row.period, value: row.portfolio_value }] : []);
   if (market && market.quarters[7].period === period) {
+    const fixed = fixedHistory(data);
     return <main className="relative min-w-0 space-y-4 overflow-hidden pb-4">
       <OverviewGlow />
       <header className="relative z-10 flex flex-wrap items-center justify-between gap-3 py-2">
         <h1 className="text-3xl font-semibold text-white md:text-4xl">Institutional Holdings</h1>
         <PeriodBadge label={period} />
       </header>
-      <SecHoldings report={market} />
+      <SecHoldings report={market} history={fixed} />
+      {fixed ? <FixedHoldings history={fixed} /> :
+        <p role="status" className="text-sm text-slate-300">Position analysis is unavailable for this report.</p>}
       <section className="relative z-10 space-y-3 border-t border-slate-700 pt-5">
-        <h2 className="text-xl font-semibold text-white">Position analysis · Walnut coverage</h2>
-        <p className="text-sm text-slate-300">
-          {data.latest_available_institution_count != null && <>Walnut has position details for {data.latest_available_institution_count.toLocaleString("en-US")} managers. </>}
-          {data.mapped_comparison_institutions != null && <>Changes compare mapped shares for {data.mapped_comparison_institutions.toLocaleString("en-US")} managers. </>}
-          Value changes include price movements.
-        </p>
-        <MetricCards metrics={data.summary.filter(m => /position increases|position decreases|net reported value change/i.test(m.label))}
-          comparison="previous comparable quarter" flavor="institutions" institutionalActivity={data.institutional_activity_over_time} />
-        <div className="grid gap-3 xl:grid-cols-2">
-          <DataTable title="Top increased positions" rows={data.position_changes} showRank columns={[["symbol", "Ticker", "link"], ["company", "Company"], ["current_value", "Current value", "currency"], ["previous_value", "Previous value", "currency"], ["increase_value", "Increase", "positive_currency"]]} />
-          <DataTable title="Most widely held stocks" rows={data.most_widely_held} showRank columns={[["symbol", "Ticker", "link"], ["company", "Company"], ["value", "Total value", "currency"], ["holders", "Institutions", "number"]]} />
-        </div>
-        <div className="grid gap-3 xl:grid-cols-2">
-          <SectorPanel title="Sector exposure over time" rows={sectorRows} note={sectorNote} />
-          <ReportedSectors data={data} />
-        </div>
-        <div className="grid gap-3 xl:grid-cols-[1.4fr_1fr]">
-          <DataTable title="Recent filings and leading holdings" rows={data.recent_filings} columns={[["name", "Institution", "link"], ["symbol", "Ticker", "link"], ["action", "Action"], ["value", "Value", "currency"], ["filing_date", "Date", "date"]]} />
-          <QuarterCoverage data={data} />
-        </div>
+        <h2 className="text-xl font-semibold text-white">Walnut manager profiles</h2>
+        <p className="text-sm text-slate-300">Published position details for {data.latest_available_institution_count?.toLocaleString("en-US")} managers.
+          Recent filings can arrive after the SEC archive cutoff.</p>
+        <DataTable title="Recent filings and leading holdings"
+          rows={data.recent_filings.map(r => r.symbol === "SPLG" ? {...r, symbol:null} : r)}
+          columns={[["name","Institution","link"],["symbol","Ticker","ticker"],["company","Issuer"],["value","Holding value","currency"],["filing_date","Filed","filed"]]} />
         <details className="rounded-xl border border-slate-700/70 p-4">
           <summary className="cursor-pointer text-sm text-emerald-300">Open manager profiles with published position details</summary>
           <DataTable title="Managers with position details" rows={data.top_institutions} showRank columns={[["name", "Institution", "link"], ["portfolio_value", "Published value", "currency"], ["positions", "Positions", "number"]]} />
         </details>
-        <Panel title="Activity over time (quarterly)" action="Matched managers"><InstitutionalActivityOverTime rows={data.institutional_activity_over_time ?? []} /></Panel>
       </section>
     </main>;
   }
@@ -240,7 +229,7 @@ export function EnhancedInstitutionDashboard({ data, period }: { data: Instituti
 }
 
 type TableSpec = { title: string; rows: Row[]; columns: Array<[string, string, CellFormat?]>; tableClassName?: string; showRank?: boolean };
-type CellFormat = "currency" | "signed_currency" | "positive_currency" | "number" | "date" | "percent" | "signed_percent" | "link";
+type CellFormat = "ticker" | "filed" | "currency" | "signed_currency" | "positive_currency" | "number" | "date" | "percent" | "signed_percent" | "link";
 type SnapshotIconName = "buyer" | "ticker" | "cluster" | "sector";
 type SnapshotCardSpec = { label: string; row?: Row; icon?: SnapshotIconName; valueKey?: string; valueFormat?: "currency" | "number" | "percent"; suffix?: string; subLabelKey?: string };
 
@@ -462,7 +451,11 @@ function orderedSegments(row: ProfileSectorPeriod, labels: string[]) { const byL
 function colorFor(label: string, labels: string[]) { return COLORS[Math.max(labels.indexOf(label), 0) % COLORS.length]; }
 function overviewChartMetric(card: ProfilesSummaryResponse["cards"][number]) { const labelsByKind: Record<string, string[]> = { congress: ["trade"], insiders: ["trade"], institutions: ["portfolio"], departments: ["contract"] }; const preferred = labelsByKind[card.kind] ?? []; return card.metrics.find((metric) => preferred.some((label) => metric.label.toLowerCase().includes(label))) ?? card.metrics[0]; }
 function overviewChartPoints(metric: ProfileMetric | undefined) { const current = typeof metric?.value === "number" && Number.isFinite(metric.value) ? metric.value : 0; const prior = typeof metric?.previous_value === "number" && Number.isFinite(metric.previous_value) ? metric.previous_value : null; return prior === null ? [{ label: "Latest period", value: current }] : [{ label: "Prior period", value: prior }, { label: "Latest period", value: current }]; }
-function renderCell(row: Row, key: string, format?: CellFormat) { const value = row[key]; if (format === "link") { const href = typeof row.href === "string" ? row.href : typeof row.profile_href === "string" ? row.profile_href : typeof row.ticker_href === "string" ? row.ticker_href : null; const text = String(value ?? "-"); return href ? <Link href={href} prefetch={false} className="font-semibold text-emerald-200 hover:text-emerald-100">{text}</Link> : <span className="font-semibold text-emerald-200">{text}</span>; } if (format === "currency") return formatMoney(asNumber(value)); if (format === "signed_currency" || format === "positive_currency") { const numeric = asNumber(value); const className = numeric === null ? "text-slate-500" : numeric > 0 ? "font-semibold tabular-nums text-emerald-300" : numeric < 0 ? "font-semibold tabular-nums text-rose-300" : "font-semibold tabular-nums text-slate-300"; return <span className={className}>{formatMoney(numeric)}</span>; } if (format === "number") return formatNumber(asNumber(value)); if (format === "signed_percent") { const numeric = asNumber(value); const className = numeric === null ? "text-slate-500" : numeric > 0 ? "font-semibold tabular-nums text-emerald-300" : numeric < 0 ? "font-semibold tabular-nums text-rose-300" : "font-semibold tabular-nums text-slate-300"; return <span className={className}>{numeric === null ? "-" : `${numeric >= 0 ? "+" : ""}${numeric.toFixed(1)}%`}</span>; } if (format === "percent") return typeof value === "number" ? `${value >= 0 ? "+" : ""}${value.toFixed(1)}%` : "-"; if (format === "date") return typeof value === "string" ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(value)) : "-"; return String(value ?? "-"); }
+function renderCell(row: Row, key: string, format?: CellFormat) { const value = row[key];
+  if (format === "ticker") return typeof value === "string" && /^[A-Z][A-Z0-9.-]{0,10}$/.test(value)
+    ? <Link className="font-semibold text-emerald-200" href={"/ticker/" + value} prefetch={false}>{value}</Link> : "—";
+  if (format === "filed") return typeof value === "string" ? value.slice(0,10) : "—";
+  if (format === "link") { const href = typeof row.href === "string" ? row.href : typeof row.profile_href === "string" ? row.profile_href : typeof row.ticker_href === "string" ? row.ticker_href : null; const text = String(value ?? "-"); return href ? <Link href={href} prefetch={false} className="font-semibold text-emerald-200 hover:text-emerald-100">{text}</Link> : <span className="font-semibold text-emerald-200">{text}</span>; } if (format === "currency") return formatMoney(asNumber(value)); if (format === "signed_currency" || format === "positive_currency") { const numeric = asNumber(value); const className = numeric === null ? "text-slate-500" : numeric > 0 ? "font-semibold tabular-nums text-emerald-300" : numeric < 0 ? "font-semibold tabular-nums text-rose-300" : "font-semibold tabular-nums text-slate-300"; return <span className={className}>{formatMoney(numeric)}</span>; } if (format === "number") return formatNumber(asNumber(value)); if (format === "signed_percent") { const numeric = asNumber(value); const className = numeric === null ? "text-slate-500" : numeric > 0 ? "font-semibold tabular-nums text-emerald-300" : numeric < 0 ? "font-semibold tabular-nums text-rose-300" : "font-semibold tabular-nums text-slate-300"; return <span className={className}>{numeric === null ? "-" : `${numeric >= 0 ? "+" : ""}${numeric.toFixed(1)}%`}</span>; } if (format === "percent") return typeof value === "number" ? `${value >= 0 ? "+" : ""}${value.toFixed(1)}%` : "-"; if (format === "date") return typeof value === "string" ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(value)) : "-"; return String(value ?? "-"); }
 function formatMetric(metric?: ProfileMetric) { if (!metric) return "-"; return metric.format === "currency" ? formatMoney(metric.value) : formatNumber(metric.value); }
 function formatUnknown(value: unknown) { return typeof value === "number" ? formatMoney(value) : "-"; }
 function formatAxisValue(value: number) { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(value); }

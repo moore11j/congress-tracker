@@ -1,4 +1,4 @@
-import type { InstitutionsOverviewResponse, SecQuarter } from "@/lib/api";
+import type { FixedHistory, InstitutionsOverviewResponse, SecQuarter } from "@/lib/api";
 
 const money = (n: number) => "$" + n.toLocaleString("en-US");
 const compact = (n: number) => new Intl.NumberFormat("en-US", {
@@ -38,10 +38,10 @@ function filingUrl(m: SecQuarter["leaders"][number]) {
     m.accession.replace(/-/g, "") + "/" + m.accession + "-index.htm";
 }
 
-export function SecHoldings({ report }: { report: NonNullable<InstitutionsOverviewResponse["sec_full_filings"]> }) {
+export function SecHoldings({ report, history }: { history?: FixedHistory | null; report: NonNullable<InstitutionsOverviewResponse["sec_full_filings"]> }) {
   const { quarters } = report;
   const current = quarters[quarters.length - 1];
-  const max = Math.max(...quarters.map(q => q.value));
+  const max = Math.max(...(history?.quarters ?? quarters).map(q => q.value));
   return <div className="relative z-10 space-y-3">
     <div className="grid gap-3 xl:grid-cols-[1.6fr_1fr]">
       <section className={panel}>
@@ -53,19 +53,23 @@ export function SecHoldings({ report }: { report: NonNullable<InstitutionsOvervi
           </div>
           <a className="text-xs text-emerald-300 hover:underline" href="https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets">SEC files through {report.as_of} ↗</a>
         </div>
-        <div className="mt-5 overflow-x-auto">
-          <ol className="relative grid min-w-[35rem] grid-cols-8 gap-2" aria-label="Reported 13F holdings by quarter">
-            {quarters.map(q => <li key={q.period} className="text-center text-xs tabular-nums" title={q.period + " · " + money(q.value) + " · " + count(q.reporters) + " managers"}>
-              <div className="flex h-40 flex-col justify-end gap-1">
-                <span className="font-medium text-white">{compact(q.value)}</span>
-                <div className={"mx-auto w-3/4 rounded-t-sm " + (q === current ? "bg-emerald-300" : "bg-teal-600")} style={{ height: (q.value / max * 82) + "%" }} />
-              </div>
-              <p className="border-t border-slate-600 pt-2 text-slate-300">{q.period}</p>
-              <span className="text-slate-400">{count(q.reporters)}<span className="sr-only"> managers</span></span>
-            </li>)}
-          </ol>
-        </div>
-        <p className="mt-3 text-xs leading-5 text-slate-400">Each bar sums the latest full report for each manager. Counts below the bars show how many managers filed.</p>
+        <p className="mt-2 text-xs leading-5 text-slate-400">All full reports, including options. Shared holdings can appear in multiple portfolios.</p>
+        {history && <div className="mt-4 border-t border-slate-700 pt-4">
+          <h3 className="text-sm font-semibold text-white">Share positions · same {count(history.managers)} managers</h3>
+          <div className="overflow-x-auto">
+            <ol className="grid min-w-[34rem] grid-cols-8 gap-2" aria-label="Fixed manager share values">
+              {history.quarters.map((q,i) => <li key={q.period} className="text-center text-xs tabular-nums"
+                  title={q.period + " · " + money(q.value) + " · " + count(q.managers) + " managers"}>
+                <div className="flex h-40 flex-col justify-end gap-1">
+                  <span className="text-white">{compact(q.value)}</span>
+                  <div className={"mx-auto w-3/4 rounded-t-sm " + (i === 7 ? "bg-emerald-300" : "bg-teal-600")}
+                    style={{ height: (q.value / max * 78) + "%" }} />
+                </div>
+                <p className="border-t border-slate-600 pt-2 text-slate-300">{q.period}</p>
+              </li>)}
+            </ol>
+          </div>
+        </div>}
       </section>
       <section className={panel}>
         <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-300">Largest reporting managers</h2>
@@ -96,7 +100,7 @@ export function SecHoldings({ report }: { report: NonNullable<InstitutionsOvervi
         <div className="overflow-x-auto"><table className="mt-2 w-full whitespace-nowrap text-right tabular-nums">
           <thead><tr>{["Quarter", "Reporters", "Reported value", "Exact matches", "Value of matches"].map(key =>
             <th key={key} scope="col" className="px-2 py-2 first:text-left">{key}</th>)}</tr></thead>
-          <tbody>{quarters.map(q => <tr key={q.period} className="border-t border-white/10">
+          <tbody>{quarters.map(q => <tr key={q.period} title={q.period + " · " + money(q.value) + " · " + count(q.reporters) + " managers"} className="border-t border-white/10">
             <th scope="row" className="px-2 py-2 text-left">{q.period}</th>
             {[count(q.reporters), money(q.value), count(q.reconciled), money(q.reconciled_value)].map((v,i) =>
               <td className="px-2" key={i}>{v}</td>)}

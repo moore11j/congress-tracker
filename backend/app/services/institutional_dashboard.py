@@ -77,7 +77,8 @@ def published(db, year, quarter, include_details):
     if not (include_details and year in (None, 2026) and quarter in (None, 3)):
         return None
     report = verified_report(db)
-    return report["payload"] if report else None
+    from app.services.institutional_fixed import for_page
+    return for_page(report["payload"]) if report else None
 
 
 def verified_report(db):

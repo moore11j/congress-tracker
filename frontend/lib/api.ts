@@ -371,7 +371,27 @@ export type SecQuarter = {
   leaders: Array<{ cik: string; name: string; accession: string; value: number; previous: number | null; positions: number }>;
 };
 
+export type FixedPosition = {
+  symbol: string | null; issuer: string; cusip: string; shares: number; holders: number;
+  value: number; previous: number; quantity: number; price: number; unattributed: number; held: number;
+};
+
+export type FixedQuarter = {
+  period: string; managers: number; membership: string; value: number; positions: number;
+  up: number; down: number; flat: number; held: number; entered: number; exited: number;
+  // Value and change are dollars. The three components are integer cents.
+  change: number; quantity: number; price: number; unattributed: number;
+  sectors: Record<string, number>;
+};
+
+export type FixedHistory = {
+  version: "sec-fixed-shares-v1"; asOf: string; membership: string; managers: number;
+  baseline: {period: string; value: number; positions: number}; quarters: FixedQuarter[];
+  increases: FixedPosition[]; decreases: FixedPosition[]; widely: FixedPosition[];
+};
+
 export type InstitutionsOverviewResponse = {
+  fixed_history?: FixedHistory;
   sec_full_filings?: { basis: "sec-full-13f-v1"; as_of: string; quarters: SecQuarter[] };
   status: string;
   locked?: boolean;

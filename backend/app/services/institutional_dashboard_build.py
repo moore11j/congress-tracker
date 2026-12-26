@@ -73,9 +73,13 @@ def stage(db, work, cat, active, native):
                         counts[fid] += 1
                         yield q, cik.zfill(10), *values
 
+    from app.services.institutional_fixed import symbol_for
+
     def normalized():
         for q, c, k, s, n, v, option, issuer in source():
             require(v is not None and math.isfinite(v) and v >= 0, "Invalid position value")
+            if q in (2, 3) and s:
+                s = symbol_for((k or "").strip().upper(), s, "2026-06-30" if q == 2 else "2026-09-30")
             equity = not (option or "").strip() and n is not None and n > 0 and math.isfinite(n)
             yield (q, c, (k or "").strip().upper() or None,
                    ((s or "").strip().upper() or None) if equity else None,
