@@ -24,7 +24,7 @@ function component() {
       });
       mod._compile(result.outputText, file);
     };
-    return require("../components/profiles/EnhancedProfileDashboards.tsx").EnhancedInstitutionDashboard;
+    return require("../components/profiles/EnhancedProfileDashboards.tsx");
   } finally {
     Module._resolveFilename = original;
     for (const ext of [".ts", ".tsx"]) {
@@ -34,7 +34,7 @@ function component() {
   }
 }
 
-const Dashboard = component();
+const { EnhancedInstitutionDashboard: Dashboard, EnhancedProfilesOverview: Profiles } = component();
 const data = process.env.WALNUT_TEST_DASHBOARD_JSON
   ? JSON.parse(readFileSync(process.env.WALNUT_TEST_DASHBOARD_JSON, "utf8")).payload
   : { summary: [], top_institutions: [], position_changes: [], sector_exposure: [], most_widely_held: [],
@@ -101,6 +101,35 @@ test("eight visible quarters include comparison denominators and default to the 
 });
 
 const quarters = ["Q4 2024", "Q1 2025", "Q2 2025", "Q3 2025", "Q4 2025", "Q1 2026", "Q2 2026", "Q3 2026"];
+const widget = process.env.WALNUT_TEST_CARD_JSON
+  ? JSON.parse(readFileSync(process.env.WALNUT_TEST_CARD_JSON, "utf8"))
+  : { title: "Institutions", kind: "institutions", href: "/institutions",
+      comparison_label: "Q3 2026 vs Q2 2026",
+      metrics: [{ label: "Managers", value: 8881, change_pct: -0.904 },
+        { label: "13F holdings", value: 80434537228445, format: "currency", change_pct: 1.297 }],
+      trend: { cadence: "quarterly filings", metric_label: "13F holdings", value_format: "currency",
+        points: quarters.map((label, i) => ({ label, value: i === 7 ? 80434537228445 : 60000000000000 + i })) } };
+
+function renderWidget(card) {
+  return renderToStaticMarkup(React.createElement(Profiles, { data: { cards: [card], activity: [] } }));
+}
+
+test("Institutions card links to the dashboard with eight 13F points and matching precision", () => {
+  const html = renderWidget(widget);
+  for (const item of ["8,881", "$80.43T", "-0.90%", "+1.30%", "Q3 2026 vs Q2 2026",
+    'href="/institutions"', "13F holdings, from Q4 2024 to Q3 2026"]) assert.ok(html.includes(item), item);
+  assert.deepEqual(widget.trend.points.map(p => p.label), quarters);
+  for (const point of widget.trend.points) assert.ok(html.includes(point.label + " · $" + point.value.toLocaleString("en-US")));
+  assert.equal(html.match(/<polyline points="([^"]+)"/)[1].trim().split(/\s+/).length, 8);
+  assert.doesNotMatch(html, /2,276|\$42\.3T|NaN|undefined%/);
+});
+
+test("a missing report retains the link without a zero chart or stale metrics", () => {
+  const html = renderWidget({ ...widget, trend: null, metrics: [], comparison_label: "13F report unavailable" });
+  assert.match(html, /13F report unavailable/);
+  assert.match(html, /href="\/institutions"/);
+  assert.doesNotMatch(html, /profile-card-institutions|\$80\.43T|8,881|Q3 2026/);
+});
 const filings = process.env.WALNUT_TEST_SEC_JSON
   ? JSON.parse(readFileSync(process.env.WALNUT_TEST_SEC_JSON, "utf8")).payload
   : { ...data, status: "ok", report_year: 2026, report_quarter: 3,

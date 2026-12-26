@@ -229,6 +229,7 @@ from app.services.profile_overviews import (
     insiders_overview as build_insiders_overview,
     institutions_overview as build_institutions_overview,
     profiles_summary as build_profiles_summary,
+    with_institutional_card,
 )
 from app.services.congress_metadata import get_congress_metadata_resolver
 from app.services.congress_assets import (
@@ -5138,6 +5139,10 @@ def profiles_summary(
             include_activity=include_activity,
         ),
     )
+    # A cached summary can outlive a report switch. Resolve the card after
+    # both cache tiers, without writing private dashboard data into either.
+    if include_institutions and isinstance(payload, dict):
+        payload = with_institutional_card(db, payload)
     if include_activity and activity_per_type is None and activity_limit < cache_activity_limit and isinstance(payload, dict):
         payload = copy.deepcopy(payload)
         payload["activity"] = list(payload.get("activity") or [])[:activity_limit]
