@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 type Point = { label: string; value: number };
 
-export function WalnutProfileSparkline({ id, metricLabel, valueFormat, xAxisLabel = "Reporting period", points }: { id: string; metricLabel: string; valueFormat?: string; xAxisLabel?: string; points: Point[] }) {
+export function WalnutProfileSparkline({ id, metricLabel, valueFormat, currencyDigits = 1, xAxisLabel = "Reporting period", points }: { id: string; metricLabel: string; valueFormat?: string; currencyDigits?: number; xAxisLabel?: string; points: Point[] }) {
   const [revealed, setRevealed] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const frame = useRef<number | null>(null);
@@ -39,8 +39,13 @@ export function WalnutProfileSparkline({ id, metricLabel, valueFormat, xAxisLabe
 
   return <div className="relative z-30 min-w-0" aria-label={`${metricLabel} by ${xAxisLabel.toLowerCase()}`}>
     <p className="mb-1 truncate text-[9px] font-semibold uppercase tracking-[.1em] text-slate-500">Y · {metricLabel}</p>
+    {valueFormat === "currency" && xAxisLabel === "Filing quarter" && (
+      <ol className="sr-only" aria-label={metricLabel + " by quarter"}>
+        {points.map(point => <li key={point.label}>{point.label} · ${point.value.toLocaleString("en-US")}</li>)}
+      </ol>
+    )}
     <div className="grid grid-cols-[2.35rem_minmax(0,1fr)] gap-1">
-      <div aria-hidden className="flex h-14 flex-col justify-between pb-0.5 text-right text-[8px] leading-none tabular-nums text-slate-500"><span>{formatValue(max, valueFormat)}</span><span>{formatValue(min, valueFormat)}</span></div>
+      <div aria-hidden className="flex h-14 flex-col justify-between pb-0.5 text-right text-[8px] leading-none tabular-nums text-slate-500"><span>{formatValue(max, valueFormat, currencyDigits)}</span><span>{formatValue(min, valueFormat, currencyDigits)}</span></div>
       <svg viewBox="0 0 120 60" preserveAspectRatio="none" className="h-14 w-full overflow-visible" role="img" aria-label={`${metricLabel}, from ${points[0]?.label ?? "latest period"} to ${points.at(-1)?.label ?? "latest period"}`} style={{ touchAction: "manipulation" }} onPointerMove={inspect} onPointerDown={inspect} onPointerLeave={(event) => { if (event.pointerType === "mouse") setActiveIndex(null); }}>
         <defs><linearGradient id={`${id}-area`} x1="0" x2="0" y1="0" y2="1"><stop stopColor="#42d3a7" stopOpacity=".42" /><stop offset="1" stopColor="#42d3a7" stopOpacity=".04" /></linearGradient><clipPath id={`${id}-clip`}><rect x="0" y="0" width="120" height="60" /></clipPath></defs>
         <path d="M 1 18 H 119 M 1 37 H 119" stroke="rgba(148,163,184,.16)" strokeWidth=".6" vectorEffect="non-scaling-stroke" />
@@ -50,10 +55,10 @@ export function WalnutProfileSparkline({ id, metricLabel, valueFormat, xAxisLabe
     </div>
     <div className="mt-1 grid grid-cols-[2.35rem_minmax(0,1fr)] gap-1 text-[8px] uppercase tracking-[.08em] text-slate-500"><span>Y</span><span className="flex justify-between"><span>{points[0]?.label ?? "Latest"}</span><span>{points.at(-1)?.label ?? "Latest"}</span></span></div>
     <p className="mt-1 text-right text-[8px] font-semibold uppercase tracking-[.08em] text-slate-500">X · {xAxisLabel}</p>
-    {activePoint ? <div role="status" className="pointer-events-none absolute bottom-full left-1/2 z-[60] mb-2 w-max max-w-52 -translate-x-1/2 rounded-md border border-emerald-300/30 bg-slate-950/95 px-3 py-2 text-left text-xs shadow-[0_18px_45px_rgba(0,0,0,.55)] backdrop-blur"><p className="font-semibold text-white">{activePoint.label}</p><p className="mt-0.5 text-slate-300">{metricLabel}: <span className="font-semibold tabular-nums text-emerald-200">{formatValue(activePoint.value, valueFormat)}</span></p></div> : null}
+    {activePoint ? <div role="status" className="pointer-events-none absolute bottom-full left-1/2 z-[60] mb-2 w-max max-w-52 -translate-x-1/2 rounded-md border border-emerald-300/30 bg-slate-950/95 px-3 py-2 text-left text-xs shadow-[0_18px_45px_rgba(0,0,0,.55)] backdrop-blur"><p className="font-semibold text-white">{activePoint.label}</p><p className="mt-0.5 text-slate-300">{metricLabel}: <span className="font-semibold tabular-nums text-emerald-200">{formatValue(activePoint.value, valueFormat, currencyDigits)}</span></p></div> : null}
   </div>;
 }
 
-function formatValue(value: number, valueFormat?: string) {
-  return valueFormat === "currency" ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(value) : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
+function formatValue(value: number, valueFormat: string | undefined, currencyDigits: number) {
+  return valueFormat === "currency" ? new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: currencyDigits }).format(value) : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
 }

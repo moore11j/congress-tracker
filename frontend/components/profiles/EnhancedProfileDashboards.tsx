@@ -275,24 +275,39 @@ function ProfileDashboard({ flavor, eyebrow, title, subtitle, filter, comparison
 }
 
 function OverviewCard({ card }: { card: ProfilesSummaryResponse["cards"][number] }) {
+  const institutional = card.kind === "institutions";
+  const unavailable = institutional && !card.metrics.length;
   const chartMetric = overviewChartMetric(card);
   const chartPoints = card.trend?.points?.length ? card.trend.points : overviewChartPoints(chartMetric);
   const chartLabel = card.trend?.metric_label ?? chartMetric?.label ?? "Reported value";
   const chartFormat = card.trend?.value_format ?? chartMetric?.format;
   const xAxisLabel = card.trend?.cadence === "quarterly filings" ? "Filing quarter" : "Month";
 
-  return <Link href={card.href} prefetch={false} className="group relative z-0 min-w-0 overflow-visible rounded-lg border border-slate-700/70 bg-slate-950/65 p-4 transition hover:z-20 hover:border-emerald-300/45 hover:bg-slate-900/80 focus-within:z-20">
-    <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_minmax(8.5rem,10.5rem)] items-start gap-3">
+  return <Link href={card.href} prefetch={false} className={`${institutional ? "[container-type:inline-size]" : ""} group relative z-0 min-w-0 overflow-visible rounded-lg border border-slate-700/70 bg-slate-950/65 p-4 transition hover:z-20 hover:border-emerald-300/45 hover:bg-slate-900/80 focus-within:z-20`}>
+    <div className={`grid items-start gap-3 ${unavailable ? "grid-cols-[2.5rem_minmax(0,1fr)]" : "grid-cols-[2.5rem_minmax(0,1fr)_minmax(8.5rem,10.5rem)]"} ${institutional ? "[@container(max-width:20rem)]:grid-cols-[2.5rem_minmax(0,1fr)]" : ""}`}>
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-emerald-300/30 bg-emerald-300/10 text-lg text-emerald-200">{profileIcon(card.kind)}</span>
       <div className="min-w-0 pt-0.5">
         <h2 className="text-base font-semibold text-white">{card.title}</h2>
         <p className="mt-1 text-xs leading-5 text-slate-300">{card.description}</p>
       </div>
-      <div className="min-w-0 pt-1">
-        <WalnutProfileSparkline id={`profile-card-${card.kind}`} metricLabel={chartLabel} valueFormat={chartFormat} xAxisLabel={xAxisLabel} points={chartPoints} />
-      </div>
+      {!unavailable && <div className={`min-w-0 pt-1 ${institutional ? "[@container(max-width:20rem)]:col-span-full" : ""}`}>
+        <WalnutProfileSparkline id={`profile-card-${card.kind}`} metricLabel={chartLabel}
+          valueFormat={chartFormat} xAxisLabel={xAxisLabel} points={chartPoints} currencyDigits={institutional ? 2 : 1} />
+      </div>}
     </div>
-    <div className="mt-3 grid grid-cols-2 gap-2">{card.metrics.slice(0, 2).map((metric) => <div key={metric.label} className="rounded-md border border-slate-700/80 bg-slate-950/80 p-3"><p className="text-lg font-semibold tabular-nums text-white">{formatMetric(metric)}</p><p className="mt-1 truncate text-[10px] font-semibold uppercase tracking-[.12em] text-slate-500">{metric.label}</p><p className={`mt-1 truncate text-[10px] font-semibold tabular-nums ${typeof metric.change_pct === "number" ? metric.change_pct >= 0 ? "text-emerald-300" : "text-rose-300" : "text-slate-500"}`}>{typeof metric.change_pct === "number" ? `${metric.change_pct >= 0 ? "+" : ""}${metric.change_pct.toFixed(1)}%` : "No prior comparable"}</p></div>)}</div>
+    {!unavailable && <div className="mt-3 grid grid-cols-2 gap-2">
+      {card.metrics.slice(0, 2).map((metric) => {
+        const delta = metric.change_pct;
+        const value = institutional && metric.format === "currency" ? formatMoney(metric.value, 2) : formatMetric(metric);
+        return <div key={metric.label} className="min-w-0 rounded-md border border-slate-700/80 bg-slate-950/80 p-3">
+          <p className="text-lg font-semibold tabular-nums text-white">{value}</p>
+          <p className="mt-1 truncate text-[10px] uppercase tracking-[.12em] text-slate-500">{metric.label}</p>
+          <p className={`mt-1 truncate text-[10px] font-semibold tabular-nums ${typeof delta === "number" ? delta >= 0 ? "text-emerald-300" : "text-rose-300" : "text-slate-500"}`}>
+            {typeof delta === "number" ? `${delta >= 0 ? "+" : ""}${delta.toFixed(institutional ? 2 : 1)}%` : "No prior comparable"}
+          </p>
+        </div>;
+      })}
+    </div>}
     <p className="mt-2 truncate text-[10px] text-slate-500">{card.comparison_label ?? "Latest available period"}</p>
     <span className="mt-3 inline-flex text-sm font-semibold text-emerald-200">View {card.title} -&gt;</span>
   </Link>;
@@ -452,7 +467,7 @@ function formatMetric(metric?: ProfileMetric) { if (!metric) return "-"; return 
 function formatUnknown(value: unknown) { return typeof value === "number" ? formatMoney(value) : "-"; }
 function formatAxisValue(value: number) { return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(value); }
 function formatCompactNumber(value: number) { return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value); }
-function formatMoney(value?: number | null) { if (typeof value !== "number" || !Number.isFinite(value)) return "-"; return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 }).format(value); }
+function formatMoney(value?: number | null, digits = 1) { if (typeof value !== "number" || !Number.isFinite(value)) return "-"; return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: digits }).format(value); }
 function formatSignedMoney(value?: number | null) { if (typeof value !== "number" || !Number.isFinite(value)) return "-"; if (value === 0) return "$0"; const formatted = formatMoney(Math.abs(value)); return value > 0 ? `+${formatted}` : `-${formatted}`; }
 function formatDate(value: string) { const parsed = new Date(value); return Number.isNaN(parsed.valueOf()) ? value : new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(parsed); }
 function formatNumber(value?: number | null) { return typeof value === "number" && Number.isFinite(value) ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(value) : "-"; }

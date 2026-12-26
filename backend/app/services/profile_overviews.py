@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import time
 import re
 from collections import defaultdict
@@ -724,6 +725,45 @@ def profile_directories(
     )
 
     return directories
+
+
+def with_institutional_card(db: Session, summary: dict[str, Any]) -> dict[str, Any]:
+    """Project only the full-report totals for a viewer with institutional access."""
+    from app.services import institutional_dashboard as dashboard, institutional_fixed as fixed
+
+    cards = summary.get("cards") or []
+    card = next((c for c in cards if c.get("kind") == "institutions"), None)
+    if not card or card.get("locked") or not os.getenv(dashboard.PIN):
+        return summary
+
+    # Use the same file, receipt inventory and version checks as /institutions.
+    # Do not attach rankings, individual holdings or the fixed-manager series.
+    report = dashboard.verified_report(db)
+    page = report["payload"] if report else {}
+    sec = page.get("sec_full_filings")
+    replacement = {**card, "metrics": [], "trend": None, "comparison_label": "13F report unavailable"}
+    if (page.get("status") == "ok" and not page.get("locked") and isinstance(sec, dict)
+            and dashboard.digest(sec) == fixed.SOURCE):
+        # SOURCE covers all eight ordered quarters, their cutoff and filing identities.
+        quarters = sec["quarters"]
+        previous, current = quarters[-2:]
+        if current["period"] == f"Q{page.get('report_quarter')} {page.get('report_year')}":
+            replacement = {
+                **card,
+                "description": "Track reported 13F holdings and quarterly position changes.",
+                "metrics": [
+                    _metric("Managers", current["reporters"], previous["reporters"]),
+                    _metric("13F holdings", current["value"], previous["value"], "currency"),
+                ],
+                "comparison_label": f"{current['period']} vs {previous['period']}",
+                "trend": {
+                    "metric_label": "13F holdings",
+                    "value_format": "currency",
+                    "cadence": "quarterly filings",
+                    "points": [{"label": q["period"], "value": q["value"]} for q in quarters],
+                },
+            }
+    return {**summary, "cards": [replacement if c is card else c for c in cards]}
 
 
 def _profile_card(
