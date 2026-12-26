@@ -25,8 +25,13 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str, allow_nan=False).encode()).hexdigest()
 
 
-def inventory(db, cat):
+PRE_EXPANSION = "04cd667dbd5d225ba8b279effd53484a5e11a829739e669514b31c98258d9444"
+
+
+def inventory(db, cat, *, before_expansion=False):
     active = cat.active(db)
+    if before_expansion:
+        active = [f for f in active if f.doc not in cat.expanded_docs]
     latest = db.execute(select(InstitutionalFiling.report_year, InstitutionalFiling.report_quarter)
                         .order_by(InstitutionalFiling.report_year.desc(),
                                   InstitutionalFiling.report_quarter.desc()).limit(1)).first()
@@ -101,7 +106,13 @@ def verified_report(db):
         key = (pin, cat.identity, digest(state))
         with _lock:
             if not _verified or _verified[0] != key or time.monotonic() >= _verified[1]:
-                if inventory(db, cat)[0] != report["inventory"]:
+                # Keep the exact prior report available through a staged import and
+                # rollback. Changes to any earlier receipt or native filing still invalidate it.
+                if pin == PRE_EXPANSION and getattr(cat, "expanded_docs", None):
+                    signature = inventory(db, cat, before_expansion=True)[0]
+                else:
+                    signature = inventory(db, cat)[0]
+                if signature != report["inventory"]:
                     _verified = None
                     return None
                 _verified = (key, time.monotonic() + 300)

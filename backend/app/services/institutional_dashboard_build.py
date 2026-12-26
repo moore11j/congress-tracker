@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -49,15 +50,22 @@ def stage(db, work, cat, active, native):
             if fid in native_ids:
                 require(native_ids[fid] == (cik.zfill(10), q), "Native filing mismatch")
                 yield q, cik.zfill(10), *values
-        for supplement in (False, True):
-            ids = {i for i in docs if (i in cat.added) == supplement}
+        expanded = getattr(cat, "expanded_docs", frozenset())
+        for layer, allowed in ((None, docs.keys() - cat.added - expanded),
+                               (cat, cat.added), (getattr(cat, "expansion", None), expanded)):
+            ids = docs.keys() & allowed
             if not ids:
                 continue
-            connection = snapshot.extra.connect(cat, snapshot.file_id) if supplement else cat.connect()
-            table = "positions" if supplement else "institutional_positions"
+            connection = snapshot.extra.connect(layer, snapshot.file_id) if layer is not None else cat.connect()
+            table = "positions" if layer is not None else "institutional_positions"
+            # Keep unmapped share legs visible to the stability check. A null ticker
+            # blocks an apparent disposal when the other quarter has a ticker.
+            quantity = ("case when reason in ('ticker_conflict','missing_current_class','no_ticker',"
+                        "'unconfirmed_link','zero_line') then raw_qty else shares end"
+                        if layer is not None and layer is getattr(cat, 'expansion', None) else "shares")
             with connection as src:
                 for fid, cik, q, *values in src.execute(
-                    "select filing_id,cik,(report_year-2026)*4+report_quarter,cusip,normalized_symbol,shares,value_usd,"
+                    "select filing_id,cik,(report_year-2026)*4+report_quarter,cusip,normalized_symbol," + quantity + ",value_usd,"
                     "put_call,issuer_name from " + table + " where report_year*4+report_quarter between 8099 and 8107"
                 ):
                     if fid in ids:
@@ -89,7 +97,7 @@ def select_pair(work, end):
                     from archive where q between ? and ?""", (end, end-1, end))
 
 
-def extend_history(work, payload, db=None):
+def extend_history(work, payload, db=None, *, reconciled=False):
     totals = defaultdict(dict)
     for q, c, n, cents in work.execute("select q,c,count(*),sum(v) from archive group by q,c"):
         totals[q][c] = (n, cents)
@@ -106,7 +114,7 @@ def extend_history(work, payload, db=None):
             row = dict(latest)
         else:
             select_pair(work, q)
-            inc, dec, positive, negative, net, mapped, rows = compare(work)
+            inc, dec, positive, negative, net, mapped, rows = compare(work, exclude_price_hold=q == 2 and reconciled)
             require(mapped and rows, "No comparable securities")
             row = dict(period=f"Q{quarter+1} {2026+year}",
                        portfolio_value=sum(v for n, v in reporters.values()) / 100,
@@ -149,7 +157,7 @@ def comparison_ready(current, previous):
         len(current & previous) >= ratio * max(len(current), len(previous)))
 
 
-def compare(work):
+def compare(work, *, exclude_price_hold=False):
     # A missing quarter is never a liquidation. Collapse split rows first. A
     # ticker change or reuse, or an unmapped leg, must not create a false trade.
     work.executescript("""
@@ -172,6 +180,13 @@ def compare(work):
             from positions p join pairs using(c) join stable t on t.k=p.k and p.s=t.s
             where n is not null group by p.c,t.s;
     """)
+    if exclude_price_hold:
+        # A Q2 price hold cannot appear as a Q1 disposal.
+        work.execute("delete from delta where c='0001094584'")
+    return delta_metrics(work)
+
+
+def delta_metrics(work):
     return work.execute("""
         select sum(current_n>prior_n),sum(current_n<prior_n),
                sum(max(current_v-prior_v,0))/100.,sum(min(current_v-prior_v,0))/100.,
@@ -180,14 +195,14 @@ def compare(work):
     """).fetchone()
 
 
-def calculate(db, work, managers):
+def calculate(db, work, managers, *, reconciled=False):
     totals = {2: {}, 3: {}}
     for q, c, count, cents in work.execute("select q,c,count(*),sum(v) from positions group by q,c"):
         totals[q][c] = (count, cents / 100)
     prior, current = set(totals[2]), set(totals[3])
     require(comparison_ready(current, prior), "Insufficient comparable holdings")
     matched = len(current & prior)
-    inc, dec, positive, negative, net, mapped, rows = compare(work)
+    inc, dec, positive, negative, net, mapped, rows = delta_metrics(work) if reconciled else compare(work)
     require(rows and mapped >= matched * overview.INSTITUTIONAL_PERIOD_MIN_COVERAGE_RATIO,
             "Insufficient matched security coverage")
     amounts = {q: round(sum(v for _, v in by_cik.values()), 2) for q, by_cik in totals.items()}
@@ -274,35 +289,99 @@ def calculate(db, work, managers):
     )
 
 
-def build(db, cat):
+def prior_report(db, cat, state):
+    # This holdings extension has no authority to change scoring or SEC totals.
+    root = Path(os.getenv("WALNUT_13F_DASHBOARD_DIR", "/opt/walnut/dashboard"))
+    path = root / (report.PRE_EXPANSION + ".json")
+    require(not path.is_symlink() and path.stat().st_size <= 8_000_000, "Prior report path")
+    raw = path.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == report.PRE_EXPANSION, "Prior report digest")
+    prior = report._load_pinned(raw)
+    require(prior and prior["positions_version"] == state["institutional_positions"]
+            and prior["inventory"] == report.inventory(db, cat, before_expansion=True)[0],
+            "Prior holdings changed")
+    payload = prior["payload"]
+    require((payload["report_year"], payload["report_quarter"]) == (2026, 3)
+            and len(payload["sec_full_filings"]["quarters"]) == 8 and prior["factor"],
+            "Missing prior series or factor")
+    return prior
+
+
+def check_scope(cat, active):
+    expansion = getattr(cat, "expanded_docs", frozenset())
+    require(len(expansion) in (0, 1670) and expansion <= cat.docs.keys()
+            and len(active) == len(cat.docs) == 10436 + len(expansion)
+            and {f.doc for f in active} == cat.docs.keys(), "Unexpected publication set")
+    return bool(expansion)
+
+
+def _project_pending(db, cat, active):
+    from app.services.institutional_snapshot_publication import _destination
+
+    pending = cat.expanded_docs
+    require(len(pending) == 1670 and len(active) == 10436
+            and {f.doc for f in active} == cat.docs.keys() - pending, "Unexpected preflight inventory")
+    require(not db.scalar(text("select exists(select from direct_feed_publications "
+                               "where document_id=any(:ids))"), {"ids": sorted(pending)}),
+            "Existing publication claim")
+    proposed = [cat.docs[i] for i in sorted(pending)]
+    _destination(db, proposed)
+    return [*active, *proposed]
+
+
+def build(db, cat, *, preview=False):
     state = report.counters(db)
     signature, active, native = report.inventory(db, cat)
     require(not db.scalar(text("select exists(select 1 from institutional_filings "
                                "where (report_year, report_quarter) > (2026,3))")),
             "More recent quarter available, requalify dashboard")
-    require(len(active) == len(cat.docs) == 10436, "Unexpected publication set")
+    if preview:
+        active = _project_pending(db, cat, active)
+    prior = prior_report(db, cat, state) if check_scope(cat, active) else None
     with closing(sqlite3.connect("")) as work:
         managers = stage(db, work, cat, active, native)
-        payload = calculate(db, work, managers)
-        from app.services.institutional_factor import compile_factor
-        factor = compile_factor(work, managers)
-        extend_history(work, payload, db)
+        if prior:
+            from app.services.institutional_report_reconciliation import reconcile
+            reconcile(work, managers, cat.file.parent)
+        payload = calculate(db, work, managers, reconciled=bool(prior))
+        if prior:
+            factor = prior["factor"]
+            payload["sec_full_filings"] = prior["payload"]["sec_full_filings"]
+        else:
+            from app.services.institutional_factor import compile_factor
+            factor = compile_factor(work, managers)
+        extend_history(work, payload, db, reconciled=bool(prior))
     require(cat.intact(), "Snapshot changed")
+    if preview:
+        # Never return a serveable document with the pre-publication inventory.
+        return dict(inventory=signature, positions_version=state["institutional_positions"],
+                    summary=payload["summary"], matched=payload["matched_institutions"],
+                    compared=payload["mapped_comparison_institutions"])
     payload["holdings_as_of"] = datetime.now(timezone.utc).isoformat()
     return dict(schema=report.VERSION, inventory=signature, factor=factor,
                 positions_version=state["institutional_positions"], payload=payload)
 
 
-def export(engine, cat, destination):
+def _checked_build(engine, cat, *, preview):
     with Session(engine) as db:
         db.execute(text("set transaction isolation level repeatable read read only"))
         db.execute(text("set local lock_timeout='1s'"))
         db.execute(text("set local statement_timeout='60s'"))
-        result = build(db, cat)
+        result = build(db, cat, preview=preview)
     with Session(engine) as db:
         db.execute(text("set transaction read only"))
         require(report.counters(db)["institutional_positions"] == result["positions_version"]
                 and report.inventory(db, cat)[0] == result["inventory"], "Concurrent publication")
+    return result
+
+
+def preview_expansion(engine, cat):
+    """Read-only summary before the first receipt. Does not issue a publication permit."""
+    return _checked_build(engine, cat, preview=True)
+
+
+def export(engine, cat, destination):
+    result = _checked_build(engine, cat, preview=False)
     raw = json.dumps(result, sort_keys=True, allow_nan=False).encode()
     pin = hashlib.sha256(raw).hexdigest()
     with (destination / (pin + ".json")).open("xb") as out:
@@ -311,7 +390,10 @@ def export(engine, cat, destination):
 
 
 if __name__ == "__main__":
-    import os
     from sqlalchemy import create_engine
     engine = create_engine(os.environ["WALNUT_13F_REPORT_READONLY_DSN"], pool_size=1, max_overflow=0)
-    print(export(engine, snapshot.load(str(Path(sys.argv[1]).resolve())), Path(sys.argv[2])))
+    catalog = snapshot.load(str(Path(sys.argv[1]).resolve()))
+    if sys.argv[2] == "--preview-expansion":
+        print(json.dumps(preview_expansion(engine, catalog), allow_nan=False))
+    else:
+        print(export(engine, catalog, Path(sys.argv[2])))
