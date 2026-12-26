@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { WalnutLineChart } from "@/components/charts/WalnutLineChart";
 
 type Point = { label: string; value: number; reporters?: number };
-const tones = { mint: "#55e3b0", rose: "#fb7185", blue: "#60a5fa", amber: "#fbbf24" };
+const tones = { mint: "#55e3b0", rose: "#fb7185", blue: "#60a5fa" };
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2, minimumFractionDigits: 0 });
 const counts = new Intl.NumberFormat("en-US");
 
