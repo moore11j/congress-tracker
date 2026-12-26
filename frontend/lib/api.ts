@@ -380,12 +380,17 @@ export type FixedQuarter = {
   period: string; managers: number; membership: string; value: number; positions: number;
   up: number; down: number; flat: number; held: number; entered: number; exited: number;
   // Value and change are dollars. The three components are integer cents.
-  change: number; quantity: number; price: number; unattributed: number;
+  change: number; quantity: number; price: number; unattributed: number; boundary?: number;
   sectors: Record<string, number>;
 };
 
 export type FixedHistory = {
-  version: "sec-fixed-shares-v1"; asOf: string; membership: string; managers: number;
+  version: "sec-fixed-shares-v2";
+  q2_review: {
+    original: FixedQuarter;
+    totals: Record<string, number>;
+    groups: Record<string, {count: number; net: number; quantity: number; price: number}>;
+  }; asOf: string; membership: string; managers: number;
   baseline: {period: string; value: number; positions: number}; quarters: FixedQuarter[];
   increases: FixedPosition[]; decreases: FixedPosition[]; widely: FixedPosition[];
 };

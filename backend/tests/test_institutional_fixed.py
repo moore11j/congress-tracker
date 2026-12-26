@@ -19,7 +19,7 @@ def test_all_nine_endpoints_reconcile():
         assert r["positions"] + r["exited"] == sum(r[k] for k in ("up","down","flat","held"))
         assert r["change"] == r["value"] - last["value"]
         assert sum(r["sectors"].values()) == r["value"]
-        assert r["quantity"] + r["price"] + r["unattributed"] == r["change"] * 100
+        assert r["quantity"] + r["price"] + r["unattributed"] + r.get("boundary", 0) == r["change"] * 100
         last = r
     assert "PS" not in {r["symbol"] for r in panel["increases"]}
     assert "AAPL" in {r["symbol"] for r in panel["decreases"]}
@@ -53,3 +53,23 @@ def test_fail_closed_without_mutating_legacy_report(monkeypatch, tmp_path):
     assert "fixed_history" not in fixed.for_page(payload)
     assert fixed.for_page(payload)["position_changes"] == []
     assert payload["position_changes"] == [1]
+
+
+def test_q2_explains_original_and_reconciles_reorganization():
+    p = json.loads(fixed.PANEL.read_bytes())
+    review = p["q2_review"]
+    t = review["totals"]
+    assert t["old"] == 263193982901800
+    assert t["old_count"] == 192642
+    assert t["legacy"] == t["original_price"] + t["original_quantity"]
+    assert t["old"] + t["legacy"] == sum(t[k] for k in ("price", "quantity", "boundary", "remaining"))
+    assert sum(r["count"] for r in review["groups"].values()) == t["old_count"] + t["legacy_count"]
+    assert review["groups"]["SpaceX IPO"]["net"] == 43966753715400
+    assert all(g.get("positive",0)+g.get("negative",0)==g["net"] for g in review["groups"].values())
+    assert p["quarters"][6]["unattributed"] == t["remaining"]
+
+
+def test_expansion_guard_rejects_unverified_data():
+    import pytest
+    with pytest.raises(ValueError, match="Missing reconciled"):
+        fixed.qualify_expansion({"report_year":2026, "report_quarter":3})

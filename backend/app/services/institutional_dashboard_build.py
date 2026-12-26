@@ -356,10 +356,14 @@ def build(db, cat, *, preview=False):
             factor = compile_factor(work, managers)
         extend_history(work, payload, db, reconciled=bool(prior))
     require(cat.intact(), "Snapshot changed")
+    if prior:
+        from app.services.institutional_fixed import qualify_expansion
+        checks = qualify_expansion(payload)
     if preview:
+        require(prior is not None, "No prior report")
         # Never return a serveable document with the pre-publication inventory.
         return dict(inventory=signature, positions_version=state["institutional_positions"],
-                    summary=payload["summary"], matched=payload["matched_institutions"],
+                    checks=checks, summary=payload["summary"], matched=payload["matched_institutions"],
                     compared=payload["mapped_comparison_institutions"])
     payload["holdings_as_of"] = datetime.now(timezone.utc).isoformat()
     return dict(schema=report.VERSION, inventory=signature, factor=factor,

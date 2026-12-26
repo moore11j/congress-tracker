@@ -125,7 +125,7 @@ test("the SEC view uses all full reports for eight periods and links each leader
     assert.ok(html.includes("$80,434,537,228,445 across 8,881 managers"));
     assert.match(html, /BlackRock, Inc\./);
     assert.ok(html.includes("$6,791,591,104,981"));
-    assert.ok(html.includes("6,360 managers"));
+    assert.ok(html.includes(filings.latest_available_institution_count.toLocaleString("en-US") + " managers"));
   }
 });
 
@@ -160,6 +160,9 @@ test("all six series, eight dates, stable coverage and distinct manager/ticker d
   assert.equal((html.match(/data-trend=/g) ?? []).length, 6);
   assert.equal((html.match(/<rect /g) ?? []).length, 48);
   assert.match(html, /651,810/);
+  assert.match(html, /Q2 2026 analysis/);
+  assert.match(html, /SpaceX accounts/);
+  assert.match(html, /Listing and coverage changes/);
   assert.match(html, /568,075/);
   assert.match(html, /\/ticker\/SPYM/);
   assert.match(html, /\/institution\/0001867057/);
@@ -173,7 +176,7 @@ test("all six series, eight dates, stable coverage and distinct manager/ticker d
 
 test("drift, stale assignments and broken reconciliations suppress the entire comparison", () => {
   for (const mutate of [
-    h => h.quarters.reverse(), h => h.quarters.pop(), h => h.quarters[1].managers++,
+    h => h.q2_review.totals.price++, h => h.quarters[6].boundary++, h => h.q2_review.groups.sparse.net++, h => h.quarters.reverse(), h => h.quarters.pop(), h => h.quarters[1].managers++,
     h => h.quarters[0].membership="wrong", h => h.quarters[4].quantity++,
     h => h.quarters[3].up--, h => h.quarters[5].sectors.Energy++, h => h.baseline.value++,
     h => h.widely[0].symbol="SPLG", h => h.decreases[0].quantity++, h => h.increases[0].shares=-1,

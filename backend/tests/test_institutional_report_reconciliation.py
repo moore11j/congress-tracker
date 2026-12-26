@@ -84,8 +84,14 @@ def test_preview_cannot_be_installed(monkeypatch):
     monkeypatch.setattr(builder, "calculate", lambda *args,**kwargs: dict(summary=[],
                         matched_institutions=6040, mapped_comparison_institutions=5967))
     monkeypatch.setattr(builder, "extend_history", lambda *args,**kwargs: None)
+    from app.services import institutional_fixed
+    with pytest.raises(ValueError, match="Missing reconciled"):
+        builder.build(db, cat, preview=True)
+    # Isolate the non-installable preview contract with the same synthetic inputs.
+    monkeypatch.setattr(institutional_fixed, "qualify_expansion", lambda payload: {"managers": 8030})
     result = builder.build(db, cat, preview=True)
-    assert result == dict(inventory="previous", positions_version="stable", summary=[],
+    assert "payload" not in result and "schema" not in result
+    assert result == dict(inventory="previous", positions_version="stable", checks={"managers":8030}, summary=[],
                           matched=6040, compared=5967)
     with pytest.raises(ValueError, match="publication set"):
         builder.build(db, cat)
