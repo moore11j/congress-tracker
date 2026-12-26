@@ -1,3 +1,8 @@
+import type { ReactNode } from "react";
+import Link from "next/link";
+import { ArrowUpRight, ChartNoAxesCombined, Landmark, Users } from "lucide-react";
+import { FixedMetrics } from "./FixedHoldings";
+import { HoldingsTrend } from "./HoldingsTrend";
 import type { FixedHistory, InstitutionsOverviewResponse, SecQuarter } from "@/lib/api";
 
 const money = (n: number) => "$" + n.toLocaleString("en-US");
@@ -6,7 +11,7 @@ const compact = (n: number) => new Intl.NumberFormat("en-US", {
 }).format(n);
 const count = (n: number) => n.toLocaleString("en-US");
 const valid = (n: number) => Number.isSafeInteger(n) && n >= 0;
-const panel = "min-w-0 rounded-xl border border-slate-700/70 bg-slate-950/65 p-4";
+const panel = "min-w-0 rounded-lg border border-slate-700/70 bg-slate-950/65 p-4";
 
 export function fullFilings(data: InstitutionsOverviewResponse) {
   const report = data.sec_full_filings;
@@ -38,50 +43,69 @@ function filingUrl(m: SecQuarter["leaders"][number]) {
     m.accession.replace(/-/g, "") + "/" + m.accession + "-index.htm";
 }
 
+function Highlight({ icon, label, value, detail, href, title }: {
+  icon: ReactNode; label: string; value: string; detail: string; href?: string; title?: string;
+}) {
+  const contents = <>
+    <div className="flex items-center gap-3">
+      {icon}
+      <h3 className="text-[10px] font-medium uppercase tracking-[.14em] text-slate-400">{label}</h3>
+    </div>
+    <p className="mt-3 truncate text-sm font-semibold text-white" title={value}>{value}</p>
+    <p className="mt-1 text-xs font-semibold tabular-nums text-emerald-300" title={title}>{detail}</p>
+  </>;
+  if (!href) return <div className={panel}>{contents}</div>;
+  const style = panel + " block transition-colors hover:border-emerald-400/50 focus-visible:outline-emerald-300";
+  return href.startsWith("/") ? <Link className={style} href={href} prefetch={false}>{contents}</Link>
+    : <a className={style} href={href}>{contents}</a>;
+}
+
+const iconBox = "h-10 w-10 shrink-0 rounded-lg border p-2.5";
+const mint = iconBox + " border-emerald-300/30 bg-emerald-300/10 text-emerald-200";
+
 export function SecHoldings({ report, history }: { history?: FixedHistory | null; report: NonNullable<InstitutionsOverviewResponse["sec_full_filings"]> }) {
   const { quarters } = report;
-  const current = quarters[quarters.length - 1];
-  const max = Math.max(...(history?.quarters ?? quarters).map(q => q.value));
+  const current = quarters[7];
+  const leader = current.leaders[0];
+  const widely = history?.widely[0];
+  const increase = history?.increases[0];
   return <div className="relative z-10 space-y-3">
-    <div className="grid gap-3 xl:grid-cols-[1.6fr_1fr]">
+    <div className="grid gap-3 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,.9fr)]">
       <section className={panel}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-300">Reported 13F holdings · {current.period}</h2>
-            <p className="mt-2 text-4xl font-semibold tabular-nums text-white">{compact(current.value)}</p>
-            <p className="mt-1 text-sm tabular-nums text-slate-300">{money(current.value)} across {count(current.reporters)} managers</p>
+            <h2 className="text-sm font-semibold uppercase tracking-widest text-white">Institutional holdings snapshot</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-400">Full 13F reports include options. Managers vary by quarter and may report overlapping holdings.</p>
           </div>
           <a className="text-xs text-emerald-300 hover:underline" href="https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets">SEC files through {report.as_of} ↗</a>
         </div>
-        <p className="mt-2 text-xs leading-5 text-slate-400">All full reports, including options. Shared holdings can appear in multiple portfolios.</p>
-        {history && <div className="mt-4 border-t border-slate-700 pt-4">
-          <h3 className="text-sm font-semibold text-white">Share positions · same {count(history.managers)} managers</h3>
-          <div className="overflow-x-auto">
-            <ol className="grid min-w-[34rem] grid-cols-8 gap-2" aria-label="Fixed manager share values">
-              {history.quarters.map((q,i) => <li key={q.period} className="text-center text-xs tabular-nums"
-                  title={q.period + " · " + money(q.value) + " · " + count(q.managers) + " managers"}>
-                <div className="flex h-40 flex-col justify-end gap-1">
-                  <span className="text-white">{compact(q.value)}</span>
-                  <div className={"mx-auto w-3/4 rounded-t-sm " + (i === 7 ? "bg-emerald-300" : "bg-teal-600")}
-                    style={{ height: (q.value / max * 78) + "%" }} />
-                </div>
-                <p className="border-t border-slate-600 pt-2 text-slate-300">{q.period}</p>
-              </li>)}
-            </ol>
+        <div className="mt-4 grid gap-3 md:grid-cols-[9rem_minmax(0,1fr)]">
+          <div>
+            <p className="text-3xl font-semibold tabular-nums text-white" title={money(current.value)}>{compact(current.value)}</p>
+            <p className="mt-1 text-[10px] uppercase tracking-[.14em] text-slate-400">Reported 13F holdings</p>
+            <p className="mt-3 text-xs leading-5 tabular-nums text-slate-300">{money(current.value)} across {count(current.reporters)} managers</p>
           </div>
-        </div>}
+          <HoldingsTrend hero label="Reported 13F value" tone="mint"
+            points={quarters.map(q => ({ label: q.period, value: q.value, reporters: q.reporters }))} />
+        </div>
       </section>
-      <section className={panel}>
-        <h2 className="text-xs font-semibold uppercase tracking-widest text-slate-300">Largest reporting managers</h2>
-        <ol className="mt-3 divide-y divide-white/10">
-          {current.leaders.slice(0,5).map(m => <li key={m.cik} className="flex items-center justify-between gap-4 py-3 text-sm">
-            <a className="min-w-0 break-words text-emerald-200 hover:underline" href={filingUrl(m)}>{m.name} ↗</a>
-            <span className="shrink-0 font-semibold tabular-nums text-white" title={money(m.value)}>{compact(m.value)}</span>
-          </li>)}
-        </ol>
-        <p className="mt-2 text-xs leading-5 text-slate-400">Open a manager’s SEC filing to check the reported amount.</p>
+      <section aria-label="Quarter highlights" className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <Highlight icon={<Landmark aria-hidden className={mint} />} label="Largest manager"
+          value={leader.name} detail={compact(leader.value) + " reported"} href={filingUrl(leader)} title={money(leader.value)} />
+        <Highlight icon={<Users aria-hidden className={iconBox + " border-violet-300/30 bg-violet-300/10 text-violet-200"} />}
+          label="Reporting managers" value={count(current.reporters)} detail={"Full reports · " + current.period} />
+        {history && widely && increase && <>
+          <Highlight icon={<ChartNoAxesCombined aria-hidden className={iconBox + " border-amber-300/30 bg-amber-300/10 text-amber-200"} />}
+            label="Most widely held" value={widely.symbol ?? widely.issuer}
+            detail={count(widely.holders) + " of " + count(history.managers) + " recurring managers"}
+            href={widely.symbol ? "/ticker/" + widely.symbol : undefined} />
+          <Highlight icon={<ArrowUpRight aria-hidden className={mint} />} label="Largest share increase by value"
+            value={increase.symbol ?? increase.issuer} detail={"+" + compact(increase.quantity / 100) + " · recurring managers"}
+            title={money(increase.quantity / 100)} href={increase.symbol ? "/ticker/" + increase.symbol : undefined} />
+        </>}
       </section>
     </div>
+    {history && <FixedMetrics history={history} />}
     <section className={panel}>
       <h2 className="text-sm font-semibold uppercase tracking-widest text-white">Top managers by 13F value</h2>
       <div className="mt-3 overflow-x-auto"><table className="w-full whitespace-nowrap text-right text-xs tabular-nums text-slate-200">

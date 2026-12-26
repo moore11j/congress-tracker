@@ -1,3 +1,4 @@
+import { HoldingsTrend } from "./HoldingsTrend";
 import Link from "next/link";
 import type { FixedHistory, FixedPosition, FixedQuarter, InstitutionsOverviewResponse } from "@/lib/api";
 
@@ -62,35 +63,54 @@ export function fixedHistory(data: InstitutionsOverviewResponse): FixedHistory |
   return h;
 }
 
-const series = [
-  ["up","Positions with more shares"], ["down","Positions with fewer shares"], ["change","Reported value change"],
-  ["quantity","Share quantity effect"], ["price","Price effect"], ["unattributed","Unresolved change"],
+const metrics = [
+  ["value", "Share position value", "blue"],
+  ["up", "Positions with more shares", "mint"],
+  ["down", "Positions with fewer shares", "rose"],
+  ["quantity", "Share quantity effect", "mint"],
+  ["price", "Price effect", "blue"],
+] as const;
+const changes = [
+  ["change", "Reported value change", "mint"],
+  ["unattributed", "Unresolved change", "amber"],
 ] as const;
 
-function Trend({rows, metric}: {rows: FixedQuarter[]; metric: typeof series[number]}) {
-  const [key,label] = metric;
+function Trend({ rows, metric }: {
+  rows: FixedQuarter[];
+  metric: typeof metrics[number] | typeof changes[number];
+}) {
+  const [key, label, tone] = metric;
   const counts = key === "up" || key === "down";
-  const values = rows.map(q => q[key] / (counts || key === "change" ? 1 : 100));
-  const lo = Math.min(0,...values), hi = Math.max(0,...values);
-  const y = (v: number) => 98 - 88 * (v-lo) / (hi-lo || 1);
-  const zero = y(0);
-  const color = key === "down" ? "#fb7185" : key === "price" ? "#7dd3fc" :
-    key === "unattributed" ? "#fbbf24" : "#5eead4";
-  return <article className={box} data-trend={key}>
-    <h3 className={heading}>{label}</h3>
-    <p className="mt-2 text-2xl font-semibold tabular-nums text-white" title={counts ? number(values[7]) : exact(values[7])}>
-      {counts ? number(values[7]) : usd(values[7])}</p>
-    <svg viewBox="0 0 320 128" className="mt-2 w-full" role="img" aria-label={label + " by quarter"}>
-      <line x1="0" y1={zero} x2="320" y2={zero} stroke="#64748b" />
-      {values.map((v,i) => <g key={rows[i].period}>
-        <title>{rows[i].period + " · " + (counts ? number(v) : exact(v))}</title>
-        <rect x={i*40+7} y={Math.min(y(v),zero)} width={26} height={Math.abs(y(v)-zero)}
-          rx="2" fill={color} opacity={i === 7 ? 1 : 0.58} />
-        <text x={i*40+20} y="117" textAnchor="middle" fontSize="9" fill="#b9c9dd">
-          {rows[i].period.slice(0,2) + " ’" + rows[i].period.slice(-2)}</text>
-      </g>)}
-    </svg>
+  const scale = counts || key === "value" || key === "change" ? 1 : 100;
+  const points = rows.map(row => ({ label: row.period, value: row[key] / scale }));
+  const current = points[7].value;
+  const previous = points[6].value;
+  const compare = (counts || key === "value") && previous > 0;
+  const percent = compare ? ((current - previous) / previous).toLocaleString("en-US", {
+    style: "percent", signDisplay: "exceptZero", maximumFractionDigits: 2,
+  }) : null;
+  return <article className="flex min-w-0 flex-col rounded-lg border border-slate-700/70 bg-slate-950/65 p-4" data-trend={key}>
+    <h3 className="text-[10px] font-medium uppercase tracking-[.14em] text-slate-400">{label}</h3>
+    <p className="mt-3 text-2xl font-semibold tabular-nums text-white" title={counts ? number(current) : exact(current)}>
+      {counts ? number(current) : key === "value" ? level(current) : usd(current)}</p>
+    <p className={"mb-3 mt-2 text-xs tabular-nums " + (counts || !compare || current === previous ? "text-slate-400" :
+      current > previous ? "text-emerald-300" : "text-rose-300")}>
+      {percent != null ? percent + " vs " + rows[6].period : rows[6].period + " → " + rows[7].period}
+    </p>
+    <div className="mt-auto"><HoldingsTrend label={label} points={points} tone={tone} count={counts} /></div>
   </article>;
+}
+
+export function FixedMetrics({ history }: { history: FixedHistory }) {
+  return <section aria-label="Recurring manager trends" className="space-y-3">
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-1">
+      <h2 className="text-sm font-semibold text-white">Share positions · same {number(history.managers)} managers</h2>
+      <p className="text-xs text-slate-400">Non-option shares, including funds. Changes compare consecutive quarters.</p>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      {metrics.map(metric => <Trend key={metric[0]} rows={history.quarters} metric={metric} />)}
+    </div>
+  </section>;
 }
 
 function Ranking({title,rows,wide=false}: {title:string;rows:FixedPosition[];wide?:boolean}) {
@@ -155,7 +175,7 @@ export function FixedHoldings({history:h}: {history:FixedHistory}) {
     <h2 className="text-xl font-semibold text-white">Position analysis · {number(h.managers)} recurring managers</h2>
     <p className="text-sm leading-6 text-slate-300">The same managers reported every quarter from {h.baseline.period} through {rows[7].period}.
       Each comparison uses the preceding quarter. The figures below cover non-option share positions, including funds.</p>
-    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{series.map(m => <Trend key={m[0]} rows={rows} metric={m}/>)}</div>
+    <div className="grid gap-3 md:grid-cols-2">{changes.map(m => <Trend key={m[0]} rows={rows} metric={m}/>)}</div>
     <JuneReview history={h}/>
     <section className={box}>
       <h3 className={heading}>Eight-quarter reconciliation</h3>

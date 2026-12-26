@@ -138,9 +138,9 @@ test("stale, inconsistent and damaged SEC snapshots cannot populate the full-rep
   ]) {
     const copy = structuredClone(filings);
     mutate(copy.sec_full_filings);
-    assert.doesNotMatch(render(copy), /Largest reporting managers/);
+    assert.doesNotMatch(render(copy), /Reported 13F value by quarter|Largest manager/);
   }
-  assert.doesNotMatch(render(filings, "Q2 2026"), /Largest reporting managers/);
+  assert.doesNotMatch(render(filings, "Q2 2026"), /Reported 13F value by quarter|Largest manager/);
 });
 test("a locked report never renders SEC values, sample portfolios or rankings", () => {
   const html = render({ ...filings, locked: true });
@@ -154,11 +154,34 @@ const realPanel = { ...filings, fixed_history: history, recent_filings: [
     filing_date: "2026-12-15", value: 22470406 },
 ] };
 
-test("all six series, eight dates, stable coverage and distinct manager/ticker destinations", () => {
+test("animated SEC snapshot, seven fixed series, eight dates, stable coverage and distinct manager/ticker destinations", () => {
   const html = render(realPanel);
   assert.match(html, /4,800 recurring managers/);
-  assert.equal((html.match(/data-trend=/g) ?? []).length, 6);
-  assert.equal((html.match(/<rect /g) ?? []).length, 48);
+  assert.equal((html.match(/data-trend=/g) ?? []).length, 7);
+  assert.equal((html.match(/class="walnut-quarter-reveal"/g) ?? []).length, 8);
+  const charts = [...html.matchAll(/<svg [^>]*aria-label="([^"]+ by quarter)"[^>]*>(.*?)<\/svg>/gs)];
+  assert.equal(charts.length, 8);
+  for (const [, , svg] of charts) {
+    assert.equal((svg.match(/<circle /g) ?? []).length, 8);
+    assert.equal(svg.match(/<polyline .*?points="([^"]+)"/)?.[1].split(" ").length, 8);
+  }
+  assert.ok(html.indexOf("Recurring manager trends") < html.indexOf("Top managers by 13F value"));
+  assert.match(html, /Reported 13F value by quarter/);
+  assert.match(html, /Share position value by quarter/);
+  assert.match(html, /Largest share increase by value/);
+  assert.match(html, /Most widely held/);
+  assert.match(html, /[+]0\.57% vs Q2 2026/);
+  assert.match(html, /-0\.03% vs Q2 2026/);
+  assert.match(html, /[+]2\.89% vs Q2 2026/);
+  assert.ok(charts.find((item) => item[1] === "Price effect by quarter")[2].includes('stroke-dasharray="3 4"'));
+  for (const q of history.quarters) {
+    assert.ok(html.includes(q.period + " · $" + q.value.toLocaleString("en-US")));
+    for (const cents of [q.quantity, q.price, q.unattributed]) {
+      assert.ok(html.includes(q.period + " · " + (cents / 100).toLocaleString("en-US", {
+        style: "currency", currency: "USD", minimumFractionDigits: 0, maximumFractionDigits: 2,
+      })));
+    }
+  }
   assert.match(html, /651,810/);
   assert.match(html, /Q2 2026 analysis/);
   assert.match(html, /SpaceX accounts/);
@@ -185,6 +208,9 @@ test("drift, stale assignments and broken reconciliations suppress the entire co
     mutate(copy.fixed_history);
     const html = render(copy);
     assert.match(html,/Position analysis is unavailable/);
+    assert.equal((html.match(/class="walnut-quarter-reveal"/g) ?? []).length, 1);
+    assert.match(html, /Reported 13F value by quarter/);
+    assert.doesNotMatch(html, /Largest share increase by value|Share position value by quarter/);
     assert.doesNotMatch(html,/data-trend|Top increased positions|Net reported value change|recurring managers/);
   }
   assert.doesNotMatch(render({...realPanel,locked:true}),/recurring managers|data-trend|SPYM|sec.gov/);

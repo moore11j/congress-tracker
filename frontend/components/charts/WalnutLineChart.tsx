@@ -17,6 +17,7 @@ type Props = {
   minValue?: number;
   axisFontSize?: number;
   alignEdgeLabels?: boolean;
+  quarterlyProfile?: boolean;
   formatValue?: (value: number) => string;
   valueFormat?: "number" | "currencyCompact";
   renderTooltip?: (index: number) => ReactNode;
@@ -26,7 +27,7 @@ type Props = {
 const WIDTH = 1000;
 const MARGIN = { top: 18, right: 84, bottom: 34, left: 64 };
 
-export function WalnutLineChart({ data, series, ariaLabel, height = 320, width = WIDTH, minValue, axisFontSize = 11, alignEdgeLabels = false, formatValue, valueFormat, renderTooltip, draggableTooltip = false }: Props) {
+export function WalnutLineChart({ data, series, ariaLabel, height = 320, width = WIDTH, minValue, axisFontSize = 11, alignEdgeLabels = false, quarterlyProfile = false, formatValue, valueFormat, renderTooltip, draggableTooltip = false }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const frame = useRef<number | null>(null);
   const latestIndex = useRef<number | null>(null);
@@ -35,7 +36,7 @@ export function WalnutLineChart({ data, series, ariaLabel, height = 320, width =
   const [revealed, setRevealed] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const clipId = useId().replace(/:/g, "");
-  const margin = width === WIDTH ? MARGIN : { top: 14, right: 92, bottom: 34, left: 12 };
+  const margin = quarterlyProfile ? { top: 14, right: 68, bottom: 30, left: 8 } : width === WIDTH ? MARGIN : { top: 14, right: 92, bottom: 34, left: 12 };
   const innerWidth = width - margin.left - margin.right;
   const innerHeight = height - margin.top - margin.bottom;
   const displayedValue = formatValue ?? (valueFormat === "currencyCompact" ? formatChartCompact : valueFormat === "number" ? (value: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value) : (value: number) => String(value));
@@ -62,19 +63,21 @@ export function WalnutLineChart({ data, series, ariaLabel, height = 320, width =
     const bounds = minValue === undefined ? padded : (() => { const minimum = minValue; const maximum = Math.max(valueMax, minimum + 1); const padding = Math.max((maximum - minimum) * 0.08, 1); const max = maximum + padding; return { min: minimum, max, range: max - minimum }; })();
     const xValues = data.map((_, index) => margin.left + (index / Math.max(data.length - 1, 1)) * innerWidth);
     const yFor = (value: number) => margin.top + innerHeight - ((value - bounds.min) / bounds.range) * innerHeight;
+    const crossesZero = quarterlyProfile && bounds.min < 0 && bounds.max > 0;
+    const baseline = crossesZero ? yFor(0) : margin.top + innerHeight;
     const paths = series.map((item) => ({
       ...item,
       path: data.map((_, index) => `${xValues[index]},${yFor(item.values[index] ?? bounds.min)}`).join(" "),
-      area: item.areaColor || item.areaGradient ? `${data.map((_, index) => `${xValues[index]},${yFor(item.values[index] ?? bounds.min)}`).join(" ")} ${xValues[xValues.length - 1]},${height - MARGIN.bottom} ${xValues[0]},${height - MARGIN.bottom}` : null,
+      area: item.areaColor || item.areaGradient ? `${data.map((_, index) => `${xValues[index]},${yFor(item.values[index] ?? bounds.min)}`).join(" ")} ${xValues[xValues.length - 1]},${baseline} ${xValues[0]},${baseline}` : null,
       yFor,
     }));
     const yTicks = Array.from({ length: 5 }, (_, index) => ({
       y: margin.top + (index / 4) * innerHeight,
       value: bounds.max - (index / 4) * bounds.range,
     }));
-    const tickIndexes = quarters && width === WIDTH ? data.map((_, index) => index) : [...new Set([0, Math.floor((data.length - 1) / 3), Math.floor(((data.length - 1) * 2) / 3), data.length - 1])];
-    return { xValues, yFor, paths, yTicks, tickIndexes };
-  }, [data, quarters, width, innerHeight, innerWidth, margin.left, margin.top, minValue, series]);
+    const tickIndexes = quarters && (quarterlyProfile ? width >= 600 : width === WIDTH) ? data.map((_, index) => index) : [...new Set([0, Math.floor((data.length - 1) / 3), Math.floor(((data.length - 1) * 2) / 3), data.length - 1])];
+    return { xValues, yFor, paths, yTicks, tickIndexes, zero: crossesZero ? baseline : null };
+  }, [data, quarters, quarterlyProfile, width, innerHeight, innerWidth, margin.left, margin.top, minValue, series]);
 
   const scheduleIndex = useCallback((clientX: number) => {
     const svg = svgRef.current;
@@ -103,15 +106,20 @@ export function WalnutLineChart({ data, series, ariaLabel, height = 320, width =
       if (event.key === "Escape") setActiveIndex(null);
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
-        setActiveIndex((current) => Math.max(0, Math.min(data.length - 1, (current ?? 0) + (event.key === "ArrowLeft" ? -1 : 1))));
+        const step = event.key === "ArrowLeft" ? -1 : 1;
+        setActiveIndex((current) => {
+          if (quarterlyProfile && current === null) return step < 0 ? data.length - 1 : 0;
+          return Math.max(0, Math.min(data.length - 1, (current ?? 0) + step));
+        });
       }
     }}>
-      <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} className="w-full outline-none" style={{ height, touchAction: "pan-y" }} role="img" aria-label={ariaLabel} tabIndex={0}
-        onPointerDown={handlePointerDown} onPointerMove={(event) => scheduleIndex(event.clientX)} onPointerLeave={(event) => { if (!draggableTooltip && event.pointerType === "mouse") setActiveIndex(null); }}>
+      <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} className={quarterlyProfile ? "w-full focus-visible:outline-emerald-300" : "w-full outline-none"} style={{ height, touchAction: "pan-y" }} role="img" aria-label={ariaLabel} tabIndex={0}
+        onBlur={quarterlyProfile ? () => setActiveIndex(null) : undefined} onPointerDown={handlePointerDown} onPointerMove={(event) => scheduleIndex(event.clientX)} onPointerLeave={(event) => { if (!draggableTooltip && event.pointerType === "mouse") setActiveIndex(null); }}>
         <defs><clipPath id={clipId}><rect x={margin.left} y={margin.top} width={innerWidth} height={innerHeight} /></clipPath>{series.map((item) => item.areaGradient ? <linearGradient key={`${item.key}-gradient`} id={`${clipId}-${item.key}-gradient`} x1="0" x2="0" y1="0" y2="1"><stop stopColor={item.areaGradient.top} /><stop offset="1" stopColor={item.areaGradient.bottom} /></linearGradient> : null)}</defs>
         {chart.yTicks.map((tick) => <g key={tick.y}><line x1={margin.left} x2={width - margin.right} y1={tick.y} y2={tick.y} stroke="rgba(148,163,184,0.12)" /><text x={width - margin.right + 8} y={tick.y + 4} className="fill-slate-300/65 tabular-nums" fontSize={axisFontSize}>{displayedValue(tick.value)}</text></g>)}
         {chart.tickIndexes.map((index) => <g key={index}><line x1={chart.xValues[index]} x2={chart.xValues[index]} y1={margin.top} y2={height - margin.bottom} stroke="rgba(148,163,184,0.08)" /><text x={chart.xValues[index]} y={height - 10} textAnchor={(alignEdgeLabels || quarters) && index === 0 ? "start" : (alignEdgeLabels || quarters) && index === data.length - 1 ? "end" : "middle"} className="fill-slate-400" fontSize={axisFontSize}>{quarters && width !== WIDTH ? data[index].label.replace(" 20", " '") : data[index].label}</text></g>)}
-        <g clipPath={`url(#${clipId})`} style={{ clipPath: quarters || reducedMotion || revealed ? "inset(0 0 0 0)" : "inset(0 100% 0 0)", transition: reducedMotion ? "none" : "clip-path 560ms cubic-bezier(.22,1,.36,1)" }}>
+        {chart.zero != null && <line x1={margin.left} x2={width - margin.right} y1={chart.zero} y2={chart.zero} stroke="#64748b" strokeDasharray="3 4" />}
+        <g className={quarterlyProfile ? "walnut-quarter-reveal" : undefined} clipPath={`url(#${clipId})`} style={{ clipPath: quarters || reducedMotion || revealed ? "inset(0 0 0 0)" : "inset(0 100% 0 0)", transition: reducedMotion ? "none" : "clip-path 560ms cubic-bezier(.22,1,.36,1)" }}>
           {chart.paths.map((item) => item.area ? <polygon key={`${item.key}-area`} points={item.area} fill={item.areaGradient ? `url(#${clipId}-${item.key}-gradient)` : item.areaColor} /> : null)}
           {chart.paths.map((item) => <polyline key={item.key} fill="none" stroke={item.color} strokeDasharray={item.dashed ? "6 4" : undefined} strokeWidth={item.dashed ? 2 : 2.8} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" points={item.path} />)}
           {quarters && chart.paths.map(item => item.values.map((v, i) =>
