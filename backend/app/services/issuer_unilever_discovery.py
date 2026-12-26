@@ -50,11 +50,11 @@ def parse_index(raw, company, observed):
         if not observed.year-1 <= year <= observed.year:
             raise DirectSourceError('Unilever index fiscal year outside current window')
         end = date(year, quarter*3, calendar.monthrange(year, quarter*3)[1])
-        release_label=headings[0].replace(' '+str(year), '', 1)
+        release_labels={headings[0],headings[0].replace(' '+str(year), '', 1)}
         dates=[]
         for node in block.xpath('.//p'):
             text=' '.join(node.text_content().split())
-            m=re.fullmatch(r'Unilever released its '+re.escape(release_label)+r' on (\d{1,2}) ('+'|'.join(MONTHS)+r') (20\d{2})\.',text)
+            m=re.fullmatch(r'Unilever released its (?:'+'|'.join(re.escape(label) for label in sorted(release_labels))+r') on (\d{1,2}) ('+'|'.join(MONTHS)+r') (20\d{2})\.',text)
             if m:
                 try: dates.append(date(int(m[3]),MONTHS.index(m[2])+1,int(m[1])))
                 except ValueError as exc: raise DirectSourceError('Invalid Unilever publication date') from exc
@@ -69,6 +69,7 @@ def parse_index(raw, company, observed):
             raise DirectSourceError('Unilever transcript label fiscal mismatch')
         url=urljoin(INDEX_URL,link.get('href'))
         allowed={f'https://www.unilever.com/files/unilever-q{quarter}-{year}-transcript.pdf'}
+        allowed.add(f'https://www.unilever.com/files/unilever-q{quarter}-{year}-results-transcript.pdf')
         if quarter==4: allowed.add(f'https://www.unilever.com/files/q4-{year}-video-transcript.pdf')
         if url not in allowed:
             raise DirectSourceError('Unreviewed Unilever transcript URL')
