@@ -2,7 +2,7 @@ import { hasResolvedTickerProfile, usablePublicTickerSnapshot } from "./tickerSe
 
 // A public request may only read persisted data. It must never rebuild a ticker
 // or call market-data providers just because a crawler visits a cold URL.
-export async function publicTickerReady(apiBase: string, symbol: string, search: URLSearchParams, fetcher: typeof fetch = fetch): Promise<boolean> {
+export async function publicTickerReady(apiBase: string, symbol: string, search: URLSearchParams, fetcher: typeof fetch = fetch): Promise<boolean | "ambiguous"> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   const lookback = search.get("lookback") ?? "365";
@@ -13,11 +13,16 @@ export async function publicTickerReady(apiBase: string, symbol: string, search:
     side: ["buy", "sell", "all"].includes(side) ? side : "all",
   });
   const base = apiBase.replace(/\/$/, "");
-  const read = async (path: string) => {
+  let missingSnapshot = false;
+  let ambiguous = false;
+  const read = async (path: string, context = false) => {
     const response = await fetcher(`${base}${path}`, {
       cache: "no-store", signal: controller.signal,
       headers: { "x-walnut-request-source": "ssr" },
     });
+    if (context && response.status === 404) {
+      ambiguous = (await response.json())?.detail === "ambiguous_public_instrument";
+    }
     if (!response.ok) throw new Error("Public ticker data unavailable");
     return response.json();
   };
@@ -25,16 +30,20 @@ export async function publicTickerReady(apiBase: string, symbol: string, search:
     // Either source is enough; a slow context read cannot hide a saved snapshot.
     await Promise.any([
       read(`/api/seo-snapshots/ticker/${encodeURIComponent(symbol)}`).then(value => {
+        missingSnapshot = value?.status === "missing" && value.entity_type === "ticker"
+          && value.entity_key === symbol && value.snapshot === null;
         if (!usablePublicTickerSnapshot(value.snapshot, symbol)) throw new Error("No public snapshot");
       }),
-      read(`/api/tickers/${encodeURIComponent(symbol)}/context-bundle?${query}`).then(value => {
+      read(`/api/tickers/${encodeURIComponent(symbol)}/context-bundle?${query}`, true).then(value => {
         if (value?.kind === "public_ticker_snapshot" && usablePublicTickerSnapshot(value.snapshot, symbol)) return;
         if (!hasResolvedTickerProfile(value) || value.ticker.symbol !== symbol) throw new Error("No public context");
       }),
     ]);
     return true;
   } catch {
-    return false;
+    // Both independent reads must confirm absence. A timeout, error or
+    // malformed response must never deindex a potentially valid stock.
+    return missingSnapshot && ambiguous ? "ambiguous" : false;
   } finally {
     clearTimeout(timeout);
     controller.abort();
@@ -45,5 +54,12 @@ export function unavailableTickerResponse(): Response {
   return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stock research temporarily unavailable | Walnut</title></head><body><main><h1>Stock research is temporarily unavailable</h1><p>Please try again shortly.</p><p><a href="/screener">Open Screener</a> · <a href="https://walnutmarkets.com/research">Read research briefs</a></p></main></body></html>', {
     status: 503,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "60" },
+  });
+}
+
+export function ambiguousTickerResponse(): Response {
+  return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>No verified stock profile | Walnut</title></head><body><main><h1>No verified stock profile</h1><p>Disclosure records disagree about the type of security associated with this symbol.</p><a href="/screener">Search stocks</a></main></body></html>', {
+    status: 404,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, follow" },
   });
 }

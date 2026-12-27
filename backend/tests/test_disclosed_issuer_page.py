@@ -172,3 +172,71 @@ def test_unrecognized_trade_type_cannot_supply_identity(db):
     db.add(row)
     db.commit()
     assert disclosed_issuer_page(db, "TEST", NOW) is None
+
+
+@pytest.mark.parametrize("code, path", [("J", "222"), ("A", "222"), ("A", "1234567")])
+def test_verified_owner_archive_and_awards_only_identify_the_issuer(db, code, path):
+    url = f"https://www.sec.gov/Archives/edgar/data/{path}/{ACC}.txt"
+    row = other_filing(transaction_code=code, reporting_owner_cik="0000000222",
+                       sec_verification=dict(url=url, accession=ACC, sha256="b"*64, feed="sec_form4"))
+    row.source_document_url, row.transaction_type = url, code
+    db.add(row)
+    db.commit()
+    page = disclosed_issuer_page(db, "TEST", NOW)
+    assert page["payload"]["company_name"] == "Example Ltd"
+    assert "historical" in str(page)
+    assert not any(s in str(page) for s in ("private name", "123987", "insider transaction", "0000000222"))
+    assert db.query(SeoEntitySnapshot).count() == 0
+
+
+@pytest.mark.parametrize("owner, feed, code, stored", [
+    ("333", "sec_form4", "A", "A"), ("222", "wrong", "A", "A"),
+    ("222", "sec_form4", "P", "P"), ("222", "sec_form4", "J", "A"),
+    (None, "sec_form4", "J", "J"), ("222x", "sec_form4", "A", "A"),
+])
+def test_wrong_owner_or_proof_cannot_supply_a_page(db, owner, feed, code, stored):
+    url = f"https://www.sec.gov/Archives/edgar/data/222/{ACC}.txt"
+    row = other_filing(transaction_code=code, reporting_owner_cik=owner,
+                       sec_verification=dict(url=url, accession=ACC, sha256="b"*64, feed=feed))
+    row.source_document_url, row.transaction_type = url, stored
+    db.add(row)
+    db.commit()
+    assert disclosed_issuer_page(db, "TEST", NOW) is None
+
+
+def test_only_exact_conflict_can_identify_an_ambiguous_instrument(db, monkeypatch):
+    from app import main
+    from app.services import seo_snapshots
+    from app.services.public_ticker_snapshot import AmbiguousPublicInstrument
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    monkeypatch.setattr(seo_snapshots, "_now", lambda: NOW)
+    monkeypatch.setattr(main, "_ticker_context_bundle_cached_for_segment", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_api_prefetch_response", lambda *a, **k: None)
+    item = dict(symbol="TEST", source="senate_fmp", security_name="Example", trade_date="2026-05-01",
+                document_url="https://efdsearch.senate.gov/search/view/ptr/12345678-1234-1234-1234-123456789abc/")
+    for i, asset in enumerate(("equity", "Corporate Bond"), 1):
+        row = filing(i)
+        row.source, row.event_type = "senate_fmp", "congress_trade"
+        row.payload_json = json.dumps(dict(item, filing_id=i, asset_class=asset))
+        db.add(row)
+    db.commit()
+    assert disclosed_issuer_page(db, "TEST", NOW) is None
+    row.payload_json = json.dumps(dict(item, filing_id=1, asset_class="Corporate Bond"))
+    db.commit()
+    with pytest.raises(AmbiguousPublicInstrument):
+        disclosed_issuer_page(db, "TEST", NOW)
+    for headers, expected in [([], 404), ([(b"cookie", b"test=1")], 503)]:
+        request = Request(dict(type="http", method="GET", path="/api/tickers/TEST/context-bundle",
+                               query_string=b"cached_only=true&public_snapshot=1", headers=headers))
+        with pytest.raises(HTTPException) as exc:
+            main.ticker_context_bundle(request, "TEST", side="all", limit=3, lookback_days=365,
+                                       cached_only=True, db=db)
+        assert exc.value.status_code == expected
+        if expected == 404:
+            assert exc.value.detail == "ambiguous_public_instrument"
+            assert exc.value.headers == {"Cache-Control": "no-store"}
+    db.add(filing(3))
+    db.commit()
+    assert "insider transaction" in str(disclosed_issuer_page(db, "TEST", NOW))

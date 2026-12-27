@@ -56,3 +56,19 @@ test('the opt-in context response requires matching dated public evidence', asyn
   assert.equal(result,candidate===snapshot);
  }
 });
+
+test('a verified asset conflict requires independent confirmation that the public snapshot is missing', async () => {
+ const missing={status:'missing',entity_type:'ticker',entity_key:'QNT',snapshot:null};
+ const conflict=()=>Response.json({detail:'ambiguous_public_instrument'},{status:404});
+ const ready=(saved,context=conflict)=>publicTickerReady('https://api.test','QNT',new URLSearchParams(),async url=>url.includes('seo-snapshots')?saved():context());
+ assert.equal(await ready(()=>json(missing)),'ambiguous');
+ assert.equal(await ready(()=>json({snapshot})),true);
+ assert.equal(await ready(()=>json({...missing,entity_key:'OTHER'})),false);
+ assert.equal(await ready(()=>new Response(null,{status:500})),false);
+ assert.equal(await ready(()=>json(missing),()=>new Response(null,{status:404})),false);
+ assert.equal(await ready(()=>json(missing),()=>Response.json({detail:'public_context_cache_miss'},{status:503})),false);
+ const response=load('lib/publicTickerReadiness.ts',{'./tickerSeo':seo}).ambiguousTickerResponse();
+ assert.equal(response.status,404);
+ assert.equal(response.headers.get('cache-control'),'no-store');
+ assert.equal(response.headers.get('x-robots-tag'),'noindex, follow');
+});
