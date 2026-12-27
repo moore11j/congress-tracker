@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import threading
 from types import SimpleNamespace
 from datetime import date
 
@@ -23,6 +24,25 @@ SOURCES = "a83b6f3ce1cfe472eaefd093b70d2da4fbeb395ede0ca533213733349a52fd88"
 STATUS = "snapshot_holdings"
 BOUNDARY = "2026-10-07"
 CANARY = (977, 1062, 1941, 2545, 3769)
+
+# Resolve publication eligibility before the metadata digest comparison. Otherwise
+# PostgreSQL estimates a single match and scans the queue per visible receipt.
+_ALL_RECEIPTS = """
+    with eligible as materialized (
+        select p.document_id, p.source_hash, p.metadata_hash, p.report_json
+        from direct_feed_publications p
+        where p.status='snapshot_holdings' and p.source_generation=1
+          and p.publish_since='2026-10-07'
+          and exists (select 1 from feed_source_controls s
+                      where s.feed='sec_13f' and s.provider='sec_edgar'
+                        and s.generation=1 and s.publish_since='2026-10-07')
+          and not exists (select 1 from direct_13f_queue q where q.document_id=p.document_id)
+    )
+    select p.document_id,p.source_hash,p.metadata_hash,p.report_json,d.source_key,d.source_url
+    from eligible p join direct_feed_documents d on d.id=p.document_id
+    where d.feed='sec_13f' and d.status='parsed' and d.content_hash=p.source_hash
+      and encode(sha256(convert_to(d.metadata_json,'UTF8')),'hex')=p.metadata_hash
+"""
 
 
 def require(ok, reason):
@@ -136,6 +156,8 @@ class Catalog:
             and not exists(select 1 from direct_13f_queue q where q.document_id=p.document_id)"""
         if ids:
             sql+=" and p.document_id=any(:docs)"
+        else:
+            sql = _ALL_RECEIPTS
         rows=db.execute(text(sql),dict(docs=ids) if ids else {}).all()
         if not rows:
             return []
@@ -182,12 +204,17 @@ def load(folder):
     return Catalog(folder)
 
 
+_load_lock = threading.Lock()
+
+
 def enabled():
     folder=os.environ.get("WALNUT_13F_HOLDINGS_DIR")
     if not folder:
         return None
     try:
-        cat=load(folder)
+        # lru_cache alone permits simultaneous misses to read all three files.
+        with _load_lock:
+            cat=load(folder)
         if cat.intact():
             return cat
     except (ValueError,OSError,sqlite3.Error):

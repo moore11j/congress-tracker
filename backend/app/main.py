@@ -3276,9 +3276,21 @@ def _run_profile_overview_prewarm(*, force_refresh: bool = False) -> dict[str, o
         refreshed_keys.append(key)
 
     try:
+        # The live report bypasses the legacy paid aggregate. Don't run that
+        # aggregation on the scheduler while the pinned report is configured.
+        # Prime the immutable files in the serving process only, before taking
+        # a database connection. The first reader still verifies the ledger.
+        from app.services import institutional_dashboard as dashboard
+
+        pinned = bool(os.getenv(dashboard.PIN) and os.getenv("WALNUT_13F_HOLDINGS_DIR"))
+        if pinned and not force_refresh:
+            pinned = dashboard.snapshot.enabled() is not None
+
         # Institutions can switch filing quarters immediately after a recovery.
         # Warm it first so an unrelated overview cannot delay that visible update.
         for include_details in (False, True):
+            if include_details and pinned:
+                continue
             institution_key = ("profiles_institutions_overview", None, None, include_details)
             warm(
                 institution_key,
@@ -5126,23 +5138,39 @@ def profiles_summary(
         return prefetch_response
     entitlements = current_entitlements(request, db)
     include_institutions = entitlements.has_feature("institutional_feed")
-    cache_activity_limit = 100 if include_activity and activity_per_type is None else activity_limit
+    # Activity options only change the activity list. A summary-only request
+    # can use the exact prewarmed landing page for this entitlement and strip
+    # the list on a new object instead of rebuilding all four directories.
+    started = perf_counter()
+    summary_only = not include_activity
+    if summary_only:
+        activity_type, activity_limit, activity_per_type = "all", 25, 5
+    cache_activity_limit = 100 if activity_per_type is None else activity_limit
     payload = _cached_profile_overview_response(
         db,
-        ("profiles_summary", activity_type, cache_activity_limit, include_institutions, include_activity, activity_per_type),
+        ("profiles_summary", activity_type, cache_activity_limit, include_institutions, True, activity_per_type),
         lambda: build_profiles_summary(
             db,
             activity_type=activity_type,
             activity_limit=cache_activity_limit,
             activity_per_type=activity_per_type,
             include_institutions=include_institutions,
-            include_activity=include_activity,
+            include_activity=True,
         ),
     )
     # A cached summary can outlive a report switch. Resolve the card after
     # both cache tiers, without writing private dashboard data into either.
+    summary_ready = perf_counter()
+    if summary_only and isinstance(payload, dict):
+        payload = {**payload, "activity": []}
     if include_institutions and isinstance(payload, dict):
         payload = with_institutional_card(db, payload)
+    finished = perf_counter()
+    if finished - started >= 1:
+        logger.info(
+            "profiles_summary_timing summary_ms=%.1f report_ms=%.1f",
+            (summary_ready - started) * 1000, (finished - summary_ready) * 1000,
+        )
     if include_activity and activity_per_type is None and activity_limit < cache_activity_limit and isinstance(payload, dict):
         payload = copy.deepcopy(payload)
         payload["activity"] = list(payload.get("activity") or [])[:activity_limit]
