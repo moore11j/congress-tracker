@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isBioguideId, nameToSlug } from "./lib/memberSlug";
 import { isApprovedSeoPilotPath } from "./lib/seoQuality";
 import { departmentHref } from "./lib/departments";
-import { publicTickerReady, unavailableTickerResponse } from "./lib/publicTickerReadiness";
+import { ambiguousTickerResponse, publicTickerReady, unavailableTickerResponse } from "./lib/publicTickerReadiness";
 
 const authSessionCookieName = "ct_session";
 const authHintCookieName = "ct_auth_hint";
@@ -535,8 +535,8 @@ async function routeRequest(request: NextRequest) {
   const tickerMatch = pathname.match(/^\/ticker\/([A-Za-z0-9.^_-]+)\/?$/);
   if (host === appHost && tickerMatch && !hasBackendSession && !hasAuthHint && !isInteractiveBrowserUserAgent(userAgent) && !prefetch) {
     const ready = await publicTickerReady(API_BASE, tickerMatch[1].toUpperCase(), request.nextUrl.searchParams);
-    if (!ready) {
-      const unavailable = unavailableTickerResponse();
+    if (ready !== true) {
+      const unavailable = ready === "ambiguous" ? ambiguousTickerResponse() : unavailableTickerResponse();
       return new NextResponse(unavailable.body, { status: unavailable.status, headers: unavailable.headers });
     }
   }

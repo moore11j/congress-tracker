@@ -7737,7 +7737,12 @@ def _ticker_context_bundle_cached_or_live_response(
         # Only callers that understand the dated alternative may receive it.
         # The standard context endpoint and monitoring probes still require a bundle.
         if snapshot_allowed and normalize_symbol(symbol):
-            snapshot = _dated_public_research(db, normalized_symbol)
+            from app.services.public_ticker_snapshot import AmbiguousPublicInstrument
+            try:
+                snapshot = _dated_public_research(db, normalized_symbol)
+            except AmbiguousPublicInstrument:
+                raise HTTPException(status_code=404, detail="ambiguous_public_instrument",
+                                    headers={"Cache-Control": "no-store"}) from None
             if snapshot is not None:
                 # The application cache should prefer a newly prepared bundle on the next read.
                 request.state.dated_public_research = True

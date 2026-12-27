@@ -1,6 +1,7 @@
 """Bounded dated research for cache-only public renders between worker refreshes."""
 import json
-from datetime import datetime, timedelta, timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 
 
 MAX_AGE = timedelta(hours=24)
@@ -27,12 +28,49 @@ def prepared_snapshot(row, *, symbol: str, now: datetime) -> dict | None:
     return payload
 
 
-def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
-    """Read only a bounded set of already published, public SEC disclosures."""
-    import re
-    from datetime import date
+class AmbiguousPublicInstrument(Exception):
+    """The same historical disclosure is attributed to incompatible asset classes."""
 
-    from sqlalchemy import select
+
+def _conflicting_instruments(rows, symbol: str) -> bool:
+    # Never infer an equity profile from a bond identifier. Only flag a
+    # positively matched conflict, never an empty cache or incomplete proof.
+    classes = {}
+    for row in rows:
+        try:
+            item = json.loads(row.payload_json)
+            url = item["document_url"]
+            if (item["symbol"] != symbol or item["source"] != "senate_fmp"
+                    or not re.fullmatch(r"https://efdsearch[.]senate[.]gov/search/view/ptr/"
+                                        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/", url)):
+                continue
+            filing_id, name = item["filing_id"], item["security_name"]
+            if type(filing_id) is not int or filing_id <= 0 or not isinstance(name, str) or not name.strip():
+                continue
+            identity = (url, filing_id, date.fromisoformat(item["trade_date"]), name)
+            classes.setdefault(identity, set()).add(item["asset_class"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return any({"Corporate Bond", "equity"} <= group for group in classes.values())
+
+
+def _issuer_archive_matches(p, proof, url, accession, cik, code):
+    root = "https://www.sec.gov/Archives/edgar/data/"
+    if code == "J" and url == f"{root}{int(cik)}/{accession}.txt":
+        return True
+    # EDGAR can index a Form 4 under the reporting owner instead of the
+    # issuer. Require an exact filing path and the published row's own CIK.
+    owner = p.get("reporting_owner_cik")
+    return (code in ("A", "J") and proof.get("feed") == "sec_form4"
+            and isinstance(owner, str) and re.fullmatch(r"[0-9]{1,10}", owner) is not None
+            and int(owner) > 0 and url in (
+                f"{root}{int(owner)}/{accession}.txt", f"{root}{int(cik)}/{accession}.txt"))
+
+
+def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
+    """Read bounded published evidence. Only verified SEC filings can supply a page."""
+
+    from sqlalchemy import and_, or_, select
 
     from app.models import Event
     from app.services.event_activity_filters import insider_visibility_clause
@@ -49,21 +87,28 @@ def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
     )
     rows = db.execute(
         select(Event.ts, Event.source_filing_id, Event.source_document_url, Event.payload_json,
-               insider_visibility_clause().label("visible"), Event.trade_type)
+               insider_visibility_clause().label("visible"), Event.trade_type, Event.event_type, Event.transaction_type)
         .join(recent, recent.c.id == Event.id)
-        .where(Event.symbol == symbol, Event.event_type == "insider_trade",
-               Event.source == "sec_edgar", Event.parser_version == "direct_sec_publication_v1")
+        .where(Event.symbol == symbol, or_(
+            and_(Event.event_type == "insider_trade", Event.source == "sec_edgar",
+                 Event.parser_version == "direct_sec_publication_v1"),
+            and_(Event.event_type == "congress_trade", Event.source == "senate_fmp"),
+        ))
         .order_by(Event.ts.desc(), Event.id.desc())
     ).all()
-    if not rows:
+    disclosures = [row for row in rows if row.event_type == "insider_trade"]
+    if not disclosures:
+        if _conflicting_instruments(rows, symbol):
+            raise AmbiguousPublicInstrument
         return None
+    rows = disclosures
     # Preserve the market disclosure path. With no visible trade, a verified
     # Form 4 can establish historical issuer identity only.
     visible = [row for row in rows if row.visible]
     issuer_only = not visible
     rows = visible or rows
     identities = set()
-    for index, (stamp, source_id, url, raw, _, trade_type) in enumerate(rows):
+    for index, (stamp, source_id, url, raw, _, trade_type, _, transaction_type) in enumerate(rows):
         try:
             p = json.loads(raw)
             proof = p["sec_verification"]
@@ -84,8 +129,9 @@ def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
                     or not now.date() - timedelta(days=365) <= filed <= stamp.date()):
                 return None
             if issuer_only and (
-                trade_type is not None or p.get("transaction_code") != "J"
-                or url != f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession}.txt"
+                trade_type is not None
+                or transaction_type not in (None, p.get("transaction_code"))
+                or not _issuer_archive_matches(p, proof, url, accession, cik, p.get("transaction_code"))
             ):
                 return None
             identities.add((int(cik), name.casefold()))
