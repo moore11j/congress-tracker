@@ -4548,8 +4548,6 @@ def feed(
         raise HTTPException(status_code=400, detail="tape must be one of: congress, insider, all")
 
     if tape_value == "congress":
-        from datetime import timedelta
-
         price_memo: dict[tuple[str, str], float | None] = {}
 
         q = (
