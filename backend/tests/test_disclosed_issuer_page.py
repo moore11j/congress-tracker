@@ -240,3 +240,35 @@ def test_only_exact_conflict_can_identify_an_ambiguous_instrument(db, monkeypatc
     db.add(filing(3))
     db.commit()
     assert "insider transaction" in str(disclosed_issuer_page(db, "TEST", NOW))
+
+
+@pytest.mark.parametrize("code", list("DFIMCEHOXGLWZU"))
+def test_mixed_verified_nonmarket_codes_identify_only_the_issuer(db, code):
+    url = f"https://www.sec.gov/Archives/edgar/data/222/{ACC}.txt"
+    for i, kind in enumerate(("A", code), 1):
+        row = other_filing(i, transaction_code=kind, reporting_owner_cik="0000000222",
+                           sec_verification=dict(url=url, accession=ACC, sha256="b"*64, feed="sec_form4"))
+        row.source_document_url, row.transaction_type = url, kind
+        db.add(row)
+    db.commit()
+    queries = []
+    event.listen(db.get_bind(), "before_cursor_execute", lambda c, cur, stmt, *rest: queries.append(stmt))
+    page = disclosed_issuer_page(db, "TEST", NOW)
+    assert len(queries) == 1
+    assert "Issuer identified" in page["payload"]["sections"][0]["heading"]
+    assert all(s not in str(page) for s in ("private name", "123987", "0000000222", "insider transaction"))
+    assert not db.new and not db.dirty
+
+
+@pytest.mark.parametrize("code, stored", [
+    ("F", None), ("M", "F"), ("S", "S"), ("P", "P"), ("K", "K"), ("V", "V"),
+    ("?", "?"), ("AM", "AM"), ("", ""), ("m", "m"), (None, None),
+])
+def test_unknown_missing_or_inconsistent_nonmarket_code_rejected(db, code, stored):
+    url = f"https://www.sec.gov/Archives/edgar/data/222/{ACC}.txt"
+    row = other_filing(transaction_code=code, reporting_owner_cik="0000000222",
+                       sec_verification=dict(url=url, accession=ACC, sha256="b"*64, feed="sec_form4"))
+    row.source_document_url, row.transaction_type = url, stored
+    db.add_all([other_filing(2), row])
+    db.commit()
+    assert disclosed_issuer_page(db, "TEST", NOW) is None
