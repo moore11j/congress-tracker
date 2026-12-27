@@ -5,6 +5,9 @@ from datetime import date, datetime, timedelta, timezone
 
 
 MAX_AGE = timedelta(hours=24)
+# SEC Form 4, instruction 8. These codes can corroborate issuer identity
+# only. P/S remain on the market path and V/K alone are not a transaction.
+_ISSUER_ONLY_CODES = frozenset("ADFIMCEHOXGLWZJU")
 
 
 def prepared_snapshot(row, *, symbol: str, now: datetime) -> dict | None:
@@ -61,7 +64,7 @@ def _issuer_archive_matches(p, proof, url, accession, cik, code):
     # EDGAR can index a Form 4 under the reporting owner instead of the
     # issuer. Require an exact filing path and the published row's own CIK.
     owner = p.get("reporting_owner_cik")
-    return (code in ("A", "J") and proof.get("feed") == "sec_form4"
+    return (isinstance(code, str) and code in _ISSUER_ONLY_CODES and proof.get("feed") == "sec_form4"
             and isinstance(owner, str) and re.fullmatch(r"[0-9]{1,10}", owner) is not None
             and int(owner) > 0 and url in (
                 f"{root}{int(owner)}/{accession}.txt", f"{root}{int(cik)}/{accession}.txt"))
@@ -130,7 +133,8 @@ def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
                 return None
             if issuer_only and (
                 trade_type is not None
-                or transaction_type not in (None, p.get("transaction_code"))
+                or (transaction_type != p.get("transaction_code")
+                    and not (transaction_type is None and p.get("transaction_code") in ("A", "J")))
                 or not _issuer_archive_matches(p, proof, url, accession, cik, p.get("transaction_code"))
             ):
                 return None
