@@ -92,7 +92,8 @@ def profiles_summary(
     _batch: SummaryBatch | None = None,
 ) -> dict[str, Any]:
     common = _batch.read if _batch else _uncached
-    today = _batch.as_of.date() if _batch else date.today()
+    # Scheduled and on-demand builds share a cache key, including across UTC midnight.
+    today = (_batch.as_of if _batch else datetime.now(timezone.utc)).date()
     period_start = today - timedelta(days=365)
     previous_period_start = period_start - timedelta(days=365)
     period_end = today + timedelta(days=1)
