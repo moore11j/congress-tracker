@@ -295,7 +295,7 @@ def test_nested_intraday_form4_requires_exact_issuer_and_accession(db, case):
 
 
 @pytest.mark.parametrize("case", ["empty", "invalid", "expired", "building", "cookie", "standard", "small"])
-def test_confirmed_public_absence_requires_all_three_reads(db, monkeypatch, case):
+def test_confirmed_public_absence_requires_complete_evidence(db, monkeypatch, case):
     from app import main
     from app.models import TickerContextBundleCache
     from app.services import seo_snapshots
@@ -327,9 +327,27 @@ def test_confirmed_public_absence_requires_all_three_reads(db, monkeypatch, case
         main.ticker_context_bundle(request, "TEST", side="all", limit=1 if case == "small" else 3,
                                    lookback_days=365, cached_only=True, db=db)
     if case == "empty":
-        assert len(queries) == 3 and all(q.startswith("SELECT") for q in queries)
+        assert len(queries) == 4 and all(q.startswith("SELECT") for q in queries)
         assert exc.value.status_code == 404 and exc.value.detail == "public_profile_not_found"
         assert exc.value.headers == {"Cache-Control": "no-store"}
     else:
         assert exc.value.status_code == 503
         assert exc.value.headers["Retry-After"] == "60"
+
+
+@pytest.mark.parametrize("count, older_filing, absent", [(12, True, False), (16, False, True), (17, False, False)])
+def test_newer_unrelated_events_cannot_prove_absence_on_a_truncated_scan(db, count, older_filing, absent):
+    from app.services.public_ticker_snapshot import PublicTickerLookup
+
+    for i in range(count):
+        row = filing(i+1)
+        row.event_type, row.source = "congress_trade", "official_house"
+        db.add(row)
+    if older_filing:
+        row = filing(count+1)
+        row.ts = NOW - timedelta(days=2)
+        db.add(row)
+    db.commit()
+    lookup = PublicTickerLookup()
+    assert disclosed_issuer_page(db, "TEST", NOW, lookup=lookup) is None
+    assert lookup.absent_disclosure is absent

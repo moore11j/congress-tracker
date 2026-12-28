@@ -92,9 +92,12 @@ def disclosed_issuer_page(db, symbol: str, now: datetime, *, lookup: PublicTicke
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,11}", symbol):
         return None
     # ix_events_symbol_ts. Bound the selection before applying visibility rules.
+    window = (Event.symbol == symbol, Event.ts >= now - timedelta(days=365), Event.ts <= now)
+    direct = and_(Event.event_type == "insider_trade", Event.source == "sec_edgar",
+                  Event.parser_version == "direct_sec_publication_v1")
     recent = (
         select(Event.id)
-        .where(Event.symbol == symbol, Event.ts >= now - timedelta(days=365), Event.ts <= now)
+        .where(*window)
         .order_by(Event.ts.desc())
         .limit(12)
         .subquery()
@@ -104,14 +107,22 @@ def disclosed_issuer_page(db, symbol: str, now: datetime, *, lookup: PublicTicke
                insider_visibility_clause().label("visible"), Event.trade_type, Event.event_type, Event.transaction_type)
         .join(recent, recent.c.id == Event.id)
         .where(Event.symbol == symbol, or_(
-            and_(Event.event_type == "insider_trade", Event.source == "sec_edgar",
-                 Event.parser_version == "direct_sec_publication_v1"),
+            direct,
             and_(Event.event_type == "congress_trade", Event.source == "senate_fmp"),
         ))
         .order_by(Event.ts.desc(), Event.id.desc())
     ).all()
     disclosures = [row for row in rows if row.event_type == "insider_trade"]
     if not disclosures:
+        # Newer unrelated events can hide a Form 4 beyond the 12-row
+        # payload window. Confirm absence only across a complete year
+        # window, reading 16 flags plus one overflow marker at most.
+        if lookup is not None:
+            flags = db.scalars(
+                select(direct).where(*window).order_by(Event.ts.desc()).limit(17)
+            ).all()
+            if len(flags) == 17 or any(flags):
+                return None
         if _conflicting_instruments(rows, symbol):
             raise AmbiguousPublicInstrument
         if lookup is not None:
