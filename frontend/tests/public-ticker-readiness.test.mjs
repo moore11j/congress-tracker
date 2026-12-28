@@ -67,8 +67,21 @@ test('a verified asset conflict requires independent confirmation that the publi
  assert.equal(await ready(()=>new Response(null,{status:500})),false);
  assert.equal(await ready(()=>json(missing),()=>new Response(null,{status:404})),false);
  assert.equal(await ready(()=>json(missing),()=>Response.json({detail:'public_context_cache_miss'},{status:503})),false);
- const response=load('lib/publicTickerReadiness.ts',{'./tickerSeo':seo}).ambiguousTickerResponse();
+ const response=load('lib/publicTickerReadiness.ts',{'./tickerSeo':seo}).missingTickerResponse('ambiguous');
  assert.equal(response.status,404);
  assert.equal(response.headers.get('cache-control'),'no-store');
  assert.equal(response.headers.get('x-robots-tag'),'noindex, follow');
+});
+
+test('an empty public lookup must be confirmed by both reads and never cached',async()=>{
+ const lookup=()=>Response.json({detail:'public_profile_not_found'},{status:404});
+ const ready=saved=>publicTickerReady('https://api.test','QNT',new URLSearchParams(),async url=>url.includes('seo-snapshots')?saved():lookup());
+ assert.equal(await ready(()=>json({status:'missing',entity_type:'ticker',entity_key:'QNT',snapshot:null})),'missing');
+ assert.equal(await ready(()=>json({snapshot})),true);
+ assert.equal(await ready(()=>json({snapshot:null})),false);
+ assert.equal(await ready(()=>new Response(null,{status:503})),false);
+ const response=load('lib/publicTickerReadiness.ts',{'./tickerSeo':seo}).missingTickerResponse('missing');
+ assert.equal(response.status,404);
+ assert.equal(response.headers.get('cache-control'),'no-store');
+ assert.match(await response.text(),/no verified public research page/);
 });

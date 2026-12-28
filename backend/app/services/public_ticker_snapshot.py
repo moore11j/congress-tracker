@@ -1,5 +1,6 @@
 """Bounded dated research for cache-only public renders between worker refreshes."""
 import json
+from dataclasses import dataclass
 import re
 from datetime import date, datetime, timedelta, timezone
 
@@ -29,6 +30,13 @@ def prepared_snapshot(row, *, symbol: str, now: datetime) -> dict | None:
     # The caller still validates the current score contract and applies the
     # anonymous entitlement projection. Never refresh source or score dates.
     return payload
+
+
+@dataclass
+class PublicTickerLookup:
+    """Evidence for one anonymous lookup. False by default on errors or invalid rows."""
+    absent_bundle_key: str | None = None
+    absent_disclosure: bool = False
 
 
 class AmbiguousPublicInstrument(Exception):
@@ -63,14 +71,17 @@ def _issuer_archive_matches(p, proof, url, accession, cik, code):
         return True
     # EDGAR can index a Form 4 under the reporting owner instead of the
     # issuer. Require an exact filing path and the published row's own CIK.
+    # Intraday issuer submissions use an additional compact accession
+    # directory. Verify both copies of the accession and the issuer path.
+    nested = f"{root}{int(cik)}/{accession.replace('-', '')}/{accession}.txt"
     owner = p.get("reporting_owner_cik")
     return (isinstance(code, str) and code in _ISSUER_ONLY_CODES and proof.get("feed") == "sec_form4"
             and isinstance(owner, str) and re.fullmatch(r"[0-9]{1,10}", owner) is not None
             and int(owner) > 0 and url in (
-                f"{root}{int(owner)}/{accession}.txt", f"{root}{int(cik)}/{accession}.txt"))
+                f"{root}{int(owner)}/{accession}.txt", f"{root}{int(cik)}/{accession}.txt", nested))
 
 
-def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
+def disclosed_issuer_page(db, symbol: str, now: datetime, *, lookup: PublicTickerLookup | None = None) -> dict | None:
     """Read bounded published evidence. Only verified SEC filings can supply a page."""
 
     from sqlalchemy import and_, or_, select
@@ -103,6 +114,8 @@ def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
     if not disclosures:
         if _conflicting_instruments(rows, symbol):
             raise AmbiguousPublicInstrument
+        if lookup is not None:
+            lookup.absent_disclosure = True
         return None
     rows = disclosures
     # Preserve the market disclosure path. With no visible trade, a verified
