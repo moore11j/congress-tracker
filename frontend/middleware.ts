@@ -533,6 +533,12 @@ async function routeRequest(request: NextRequest) {
   // Crawlers need a truthful status before streaming. Interactive visitors must
   // reach the app so a cold public cache can recover through its client loaders.
   const tickerMatch = pathname.match(/^\/ticker\/([A-Za-z0-9.^_-]+)\/?$/);
+  // Reserved placeholders are rejected by normalize_symbol before any
+  // database lookup. Do not send them to either research reader.
+  if (host === appHost && tickerMatch && /^(NONE|NULL|UNKNOWN|SYMBOL|NOTAVAILABLE)$/i.test(tickerMatch[1])) {
+    const missing = missingTickerResponse("missing");
+    return new NextResponse(missing.body, { status: missing.status, headers: missing.headers });
+  }
   if (host === appHost && tickerMatch && !hasBackendSession && !hasAuthHint && !isInteractiveBrowserUserAgent(userAgent) && !prefetch) {
     const ready = await publicTickerReady(API_BASE, tickerMatch[1].toUpperCase(), request.nextUrl.searchParams);
     if (ready !== true) {
