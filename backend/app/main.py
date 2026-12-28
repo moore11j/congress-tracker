@@ -4686,7 +4686,10 @@ def feed(
 
     event_types = ["insider_trade"] if tape_value == "insider" else [*CONGRESS_DISCLOSURE_EVENT_TYPES, "insider_trade"]
     sort_ts = func.coalesce(Event.event_date, Event.ts)
-    q = select(Event).where(Event.event_type.in_(event_types))
+    # Bound the indexed effective date before ordering and pagination. A
+    # future date in a legacy filing must not displace current disclosures.
+    as_of = datetime.now(timezone.utc)
+    q = select(Event).where(Event.event_type.in_(event_types), sort_ts <= as_of)
 
     if symbol:
         normalized_symbol = normalize_symbol(symbol)
@@ -4699,7 +4702,7 @@ def feed(
     if recent_days is not None:
         if recent_days < 1:
             raise HTTPException(status_code=400, detail="recent_days must be >= 1")
-        cutoff_dt = datetime.now(timezone.utc) - timedelta(days=recent_days)
+        cutoff_dt = as_of - timedelta(days=recent_days)
         q = q.where(sort_ts >= cutoff_dt)
 
     if cursor:
