@@ -11,7 +11,7 @@ function load(file, env = { ...process.env, VERCEL_ENV: "production" }) {
   const exports = {};
   const source = fs.readFileSync(file, "utf8");
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(js, { exports, process: { env }, URL, URLSearchParams, Headers, console, require: (name) => {
+  vm.runInNewContext(js, { exports, process: { env }, URL, URLSearchParams, Headers, Response, console, require: (name) => {
     if (name.startsWith("@/")) return load(`${name.slice(2)}.ts`, env);
     if (name.startsWith("./")) return load(path.join(path.dirname(file), `${name}.ts`), env);
     return require(name);
@@ -74,4 +74,27 @@ test("robots and redirects preserve production indexing while excluding previews
   const sitemap = fs.readFileSync("public/sitemap.xml", "utf8");
   assert.match(sitemap, /<loc>https:\/\/app\.walnutmarkets\.com\/leaderboards<\/loc>/);
   assert.doesNotMatch(sitemap, /<loc>[^<]*\/(watchlists|screener|monitoring)<\/loc>/);
+});
+
+
+test("reserved ticker placeholders stop before any public API call", async () => {
+  // The harness has no fetch implementation. No lookup may run here.
+  const { middleware } = load("middleware.ts");
+  const { NextRequest } = require("next/server");
+  const host = "app.walnutmarkets.com";
+  for (const symbol of ["NONE", "None", "null", "UNKNOWN", "symbol", "NotAvailable"]) {
+    const response = await middleware(new NextRequest(`https://${host}/ticker/${symbol}?side=all`, {
+      headers: { host, "user-agent": "Walnut public page check" },
+    }));
+    assert.equal(response.status, 404);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    assert.match(response.headers.get("x-robots-tag"), /noindex/);
+    assert.match(await response.text(), /No verified stock profile/);
+  }
+  for (const symbol of ["NONEA", "NA", "BRK-B"]) {
+    const response = await middleware(new NextRequest(`https://${host}/ticker/${symbol}`, {
+      headers: { host, "user-agent": "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36" },
+    }));
+    assert.notEqual(response.status, 404);
+  }
 });
