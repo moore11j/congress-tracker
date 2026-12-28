@@ -272,3 +272,82 @@ def test_unknown_missing_or_inconsistent_nonmarket_code_rejected(db, code, store
     db.add_all([other_filing(2), row])
     db.commit()
     assert disclosed_issuer_page(db, "TEST", NOW) is None
+
+
+@pytest.mark.parametrize("case", ["valid", "directory", "file", "owner", "feed"])
+def test_nested_intraday_form4_requires_exact_issuer_and_accession(db, case):
+    directory = ACC.replace("-", "") if case != "directory" else "9"*18
+    filename = ACC if case != "file" else "0001234567-26-000003"
+    url = f"{ROOT}{directory}/{filename}.txt"
+    if case == "owner":
+        url = url.replace("/1234567/", "/222/")
+    proof = dict(url=url, accession=ACC, sha256="b"*64, feed="wrong" if case == "feed" else "sec_form4")
+    row = other_filing(transaction_code="A", reporting_owner_cik="0000000222", sec_verification=proof)
+    row.source_document_url, row.transaction_type = url, "A"
+    db.add(row)
+    db.commit()
+    page = disclosed_issuer_page(db, "TEST", NOW)
+    if case == "valid":
+        assert page["payload"]["company_name"] == "Example Ltd"
+        assert "private name" not in str(page)
+    else:
+        assert page is None
+
+
+@pytest.mark.parametrize("case", ["empty", "invalid", "expired", "building", "cookie", "standard", "small"])
+def test_confirmed_public_absence_requires_complete_evidence(db, monkeypatch, case):
+    from app import main
+    from app.models import TickerContextBundleCache
+    from app.services import seo_snapshots
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    TickerContextBundleCache.__table__.create(db.get_bind())
+    monkeypatch.setattr(seo_snapshots, "_now", lambda: NOW)
+    monkeypatch.setattr(main, "_api_prefetch_response", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_ticker_context_bundle_memory_cache_get", lambda *a, **k: None)
+    key = main._ticker_context_bundle_cache_key(
+        "TEST", user_segment="canonical", side="all", limit=3, lookback_days=main.CONFIRMATION_SIGNAL_WINDOW_DAYS,
+    )
+    if case == "building":
+        monkeypatch.setitem(main._TICKER_CONTEXT_BUNDLE_INFLIGHT, key, {"event": None})
+    elif case == "invalid":
+        db.add(other_filing(sec_verification={}))
+    elif case == "expired":
+        past = NOW - timedelta(days=400)
+        db.add(TickerContextBundleCache(cache_key=key, symbol="TEST", user_segment="canonical", payload_json="{}",
+                                        generated_at=past, stale_after=past, expires_at=past))
+    db.commit()
+    queries = []
+    event.listen(db.get_bind(), "before_cursor_execute", lambda c, cur, stmt, *rest: queries.append(stmt))
+    request = Request(dict(type="http", method="GET", path="/api/tickers/TEST/context-bundle",
+                           query_string=b"cached_only=true" + (b"" if case == "standard" else b"&public_snapshot=1"),
+                           headers=[(b"cookie", b"test=1")] if case == "cookie" else []))
+    with pytest.raises(HTTPException) as exc:
+        main.ticker_context_bundle(request, "TEST", side="all", limit=1 if case == "small" else 3,
+                                   lookback_days=365, cached_only=True, db=db)
+    if case == "empty":
+        assert len(queries) == 4 and all(q.startswith("SELECT") for q in queries)
+        assert exc.value.status_code == 404 and exc.value.detail == "public_profile_not_found"
+        assert exc.value.headers == {"Cache-Control": "no-store"}
+    else:
+        assert exc.value.status_code == 503
+        assert exc.value.headers["Retry-After"] == "60"
+
+
+@pytest.mark.parametrize("count, older_filing, absent", [(12, True, False), (16, False, True), (17, False, False)])
+def test_newer_unrelated_events_cannot_prove_absence_on_a_truncated_scan(db, count, older_filing, absent):
+    from app.services.public_ticker_snapshot import PublicTickerLookup
+
+    for i in range(count):
+        row = filing(i+1)
+        row.event_type, row.source = "congress_trade", "official_house"
+        db.add(row)
+    if older_filing:
+        row = filing(count+1)
+        row.ts = NOW - timedelta(days=2)
+        db.add(row)
+    db.commit()
+    lookup = PublicTickerLookup()
+    assert disclosed_issuer_page(db, "TEST", NOW, lookup=lookup) is None
+    assert lookup.absent_disclosure is absent

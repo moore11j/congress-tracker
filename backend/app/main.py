@@ -355,6 +355,7 @@ from app.services.ticker_financials import get_ticker_financials
 from app.services.ticker_valuation import get_ticker_valuation
 from app.services.ticker_hydration import request_ticker_hydration, ticker_hydration_status
 from app.services.ticker_content_cache import db_ticker_content_cache_get, ticker_content_cache_summary
+from app.services.public_ticker_snapshot import AmbiguousPublicInstrument, PublicTickerLookup
 from app.services.seo_snapshots import get_seo_snapshot, list_indexable_seo_snapshots
 from app.services.provider_usage import (
     ProviderUnavailable,
@@ -7208,6 +7209,7 @@ def _ticker_context_bundle_cache_get(
     started_at: float,
     allow_stale: bool = False,
     strict_read: bool = False,
+    lookup: PublicTickerLookup | None = None,
 ) -> dict[str, Any] | None:
     memory_cached = _ticker_context_bundle_memory_cache_get(
         cache_key,
@@ -7228,6 +7230,8 @@ def _ticker_context_bundle_cache_get(
         logger.debug("ticker_bundle_cache_lookup_failed symbol=%s user_segment=%s", symbol, user_segment, exc_info=True)
         return None
     if row is None:
+        if strict_read and lookup is not None:
+            lookup.absent_bundle_key = cache_key
         logger.info("ticker_bundle_cache_miss symbol=%s user_segment=%s", symbol, user_segment)
         return None
 
@@ -7533,6 +7537,7 @@ def _ticker_context_bundle_cached_for_segment(
     started_at: float,
     public_snapshot: bool = False,
     strict_read: bool = False,
+    lookup: PublicTickerLookup | None = None,
 ) -> dict[str, Any] | None:
     normalized_symbol = normalize_symbol(symbol)
     if not normalized_symbol:
@@ -7559,7 +7564,11 @@ def _ticker_context_bundle_cached_for_segment(
         user_segment=user_segment,
         started_at=started_at,
         strict_read=strict_read,
+        lookup=lookup,
     )
+    # A proven absent key cannot supply a dated bundle. Avoid reading it twice.
+    if lookup is not None and lookup.absent_bundle_key == cache_key:
+        return None
     if cached is not None or not public_snapshot:
         return cached
     from app.services.public_ticker_snapshot import prepared_snapshot
@@ -7668,9 +7677,9 @@ def _is_direct_context_bundle_cached_only_request(request: Request) -> bool:
     return False
 
 
-def _dated_public_research(db: Session, symbol: str) -> dict[str, Any] | None:
+def _dated_public_research(db: Session, symbol: str, *, lookup: PublicTickerLookup | None = None) -> dict[str, Any] | None:
     """A saved public page is not a context bundle. Require matching dated evidence."""
-    row = get_seo_snapshot(db, "ticker", symbol, allow_disclosure=True)
+    row = get_seo_snapshot(db, "ticker", symbol, allow_disclosure=True, lookup=lookup)
     if (not row or row.get("indexable") is not True or row.get("entity_type") != "ticker"
             or row.get("entity_key") != symbol):
         return None
@@ -7708,6 +7717,7 @@ def _ticker_context_bundle_cached_or_live_response(
     started_at = perf_counter()
     normalized_symbol = normalize_symbol(symbol) or symbol
     snapshot_allowed = cached_only and _accepts_public_snapshot(request)
+    lookup = PublicTickerLookup() if snapshot_allowed and limit == 3 else None
     cached = _ticker_context_bundle_cached_for_segment(
         db,
         symbol=symbol,
@@ -7718,6 +7728,7 @@ def _ticker_context_bundle_cached_or_live_response(
         started_at=started_at,
         public_snapshot=cached_only,
         strict_read=snapshot_allowed,
+        lookup=lookup,
     )
     if cached is not None:
         projected = _project_ticker_context_bundle_for_entitlements(
@@ -7738,9 +7749,8 @@ def _ticker_context_bundle_cached_or_live_response(
         # Only callers that understand the dated alternative may receive it.
         # The standard context endpoint and monitoring probes still require a bundle.
         if snapshot_allowed and normalize_symbol(symbol):
-            from app.services.public_ticker_snapshot import AmbiguousPublicInstrument
             try:
-                snapshot = _dated_public_research(db, normalized_symbol)
+                snapshot = _dated_public_research(db, normalized_symbol, lookup=lookup)
             except AmbiguousPublicInstrument:
                 raise HTTPException(status_code=404, detail="ambiguous_public_instrument",
                                     headers={"Cache-Control": "no-store"}) from None
@@ -7749,6 +7759,14 @@ def _ticker_context_bundle_cached_or_live_response(
                 request.state.dated_public_research = True
                 logger.info("public_ticker_snapshot_served symbol=%s", normalized_symbol)
                 return {"kind": "public_ticker_snapshot", "snapshot": snapshot}
+            if lookup and lookup.absent_bundle_key and lookup.absent_disclosure:
+                # Never turn invalid evidence, a build in progress or a read
+                # failure into a missing profile. This is not a delisting.
+                with _TICKER_CONTEXT_BUNDLE_INFLIGHT_LOCK:
+                    building = lookup.absent_bundle_key in _TICKER_CONTEXT_BUNDLE_INFLIGHT
+                if not building:
+                    raise HTTPException(status_code=404, detail="public_profile_not_found",
+                                        headers={"Cache-Control": "no-store"})
         # Anonymous page rendering must not fan out into a full research build.
         # The frontend can render the dated public SEO snapshot on a cache miss.
         raise HTTPException(status_code=503, detail="public_context_cache_miss", headers={"Retry-After": "60"})

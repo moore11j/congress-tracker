@@ -2,7 +2,7 @@ import { hasResolvedTickerProfile, usablePublicTickerSnapshot } from "./tickerSe
 
 // A public request may only read persisted data. It must never rebuild a ticker
 // or call market-data providers just because a crawler visits a cold URL.
-export async function publicTickerReady(apiBase: string, symbol: string, search: URLSearchParams, fetcher: typeof fetch = fetch): Promise<boolean | "ambiguous"> {
+export async function publicTickerReady(apiBase: string, symbol: string, search: URLSearchParams, fetcher: typeof fetch = fetch): Promise<boolean | "ambiguous" | "missing"> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   const lookback = search.get("lookback") ?? "365";
@@ -14,14 +14,16 @@ export async function publicTickerReady(apiBase: string, symbol: string, search:
   });
   const base = apiBase.replace(/\/$/, "");
   let missingSnapshot = false;
-  let ambiguous = false;
+  let absence: "ambiguous" | "missing" | false = false;
   const read = async (path: string, context = false) => {
     const response = await fetcher(`${base}${path}`, {
       cache: "no-store", signal: controller.signal,
       headers: { "x-walnut-request-source": "ssr" },
     });
     if (context && response.status === 404) {
-      ambiguous = (await response.json())?.detail === "ambiguous_public_instrument";
+      const detail = (await response.json())?.detail;
+      if (detail === "ambiguous_public_instrument") absence = "ambiguous";
+      if (detail === "public_profile_not_found") absence = "missing";
     }
     if (!response.ok) throw new Error("Public ticker data unavailable");
     return response.json();
@@ -43,7 +45,7 @@ export async function publicTickerReady(apiBase: string, symbol: string, search:
   } catch {
     // Both independent reads must confirm absence. A timeout, error or
     // malformed response must never deindex a potentially valid stock.
-    return missingSnapshot && ambiguous ? "ambiguous" : false;
+    return missingSnapshot ? absence : false;
   } finally {
     clearTimeout(timeout);
     controller.abort();
@@ -57,8 +59,11 @@ export function unavailableTickerResponse(): Response {
   });
 }
 
-export function ambiguousTickerResponse(): Response {
-  return new Response('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>No verified stock profile | Walnut</title></head><body><main><h1>No verified stock profile</h1><p>Disclosure records disagree about the type of security associated with this symbol.</p><a href="/screener">Search stocks</a></main></body></html>', {
+export function missingTickerResponse(reason: "ambiguous" | "missing"): Response {
+  const message = reason === "ambiguous"
+    ? "Disclosure records disagree about the type of security associated with this symbol."
+    : "Walnut has no verified public research page for this symbol.";
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>No verified stock profile | Walnut</title></head><body><main><h1>No verified stock profile</h1><p>${message}</p><a href="/screener">Search stocks</a></main></body></html>`, {
     status: 404,
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, follow" },
   });

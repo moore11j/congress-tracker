@@ -1,5 +1,6 @@
 """Bounded dated research for cache-only public renders between worker refreshes."""
 import json
+from dataclasses import dataclass
 import re
 from datetime import date, datetime, timedelta, timezone
 
@@ -29,6 +30,13 @@ def prepared_snapshot(row, *, symbol: str, now: datetime) -> dict | None:
     # The caller still validates the current score contract and applies the
     # anonymous entitlement projection. Never refresh source or score dates.
     return payload
+
+
+@dataclass
+class PublicTickerLookup:
+    """Evidence for one anonymous lookup. False by default on errors or invalid rows."""
+    absent_bundle_key: str | None = None
+    absent_disclosure: bool = False
 
 
 class AmbiguousPublicInstrument(Exception):
@@ -63,14 +71,17 @@ def _issuer_archive_matches(p, proof, url, accession, cik, code):
         return True
     # EDGAR can index a Form 4 under the reporting owner instead of the
     # issuer. Require an exact filing path and the published row's own CIK.
+    # Intraday issuer submissions use an additional compact accession
+    # directory. Verify both copies of the accession and the issuer path.
+    nested = f"{root}{int(cik)}/{accession.replace('-', '')}/{accession}.txt"
     owner = p.get("reporting_owner_cik")
     return (isinstance(code, str) and code in _ISSUER_ONLY_CODES and proof.get("feed") == "sec_form4"
             and isinstance(owner, str) and re.fullmatch(r"[0-9]{1,10}", owner) is not None
             and int(owner) > 0 and url in (
-                f"{root}{int(owner)}/{accession}.txt", f"{root}{int(cik)}/{accession}.txt"))
+                f"{root}{int(owner)}/{accession}.txt", f"{root}{int(cik)}/{accession}.txt", nested))
 
 
-def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
+def disclosed_issuer_page(db, symbol: str, now: datetime, *, lookup: PublicTickerLookup | None = None) -> dict | None:
     """Read bounded published evidence. Only verified SEC filings can supply a page."""
 
     from sqlalchemy import and_, or_, select
@@ -81,9 +92,12 @@ def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9.-]{0,11}", symbol):
         return None
     # ix_events_symbol_ts. Bound the selection before applying visibility rules.
+    window = (Event.symbol == symbol, Event.ts >= now - timedelta(days=365), Event.ts <= now)
+    direct = and_(Event.event_type == "insider_trade", Event.source == "sec_edgar",
+                  Event.parser_version == "direct_sec_publication_v1")
     recent = (
         select(Event.id)
-        .where(Event.symbol == symbol, Event.ts >= now - timedelta(days=365), Event.ts <= now)
+        .where(*window)
         .order_by(Event.ts.desc())
         .limit(12)
         .subquery()
@@ -93,16 +107,26 @@ def disclosed_issuer_page(db, symbol: str, now: datetime) -> dict | None:
                insider_visibility_clause().label("visible"), Event.trade_type, Event.event_type, Event.transaction_type)
         .join(recent, recent.c.id == Event.id)
         .where(Event.symbol == symbol, or_(
-            and_(Event.event_type == "insider_trade", Event.source == "sec_edgar",
-                 Event.parser_version == "direct_sec_publication_v1"),
+            direct,
             and_(Event.event_type == "congress_trade", Event.source == "senate_fmp"),
         ))
         .order_by(Event.ts.desc(), Event.id.desc())
     ).all()
     disclosures = [row for row in rows if row.event_type == "insider_trade"]
     if not disclosures:
+        # Newer unrelated events can hide a Form 4 beyond the 12-row
+        # payload window. Confirm absence only across a complete year
+        # window, reading 16 flags plus one overflow marker at most.
+        if lookup is not None:
+            flags = db.scalars(
+                select(direct).where(*window).order_by(Event.ts.desc()).limit(17)
+            ).all()
+            if len(flags) == 17 or any(flags):
+                return None
         if _conflicting_instruments(rows, symbol):
             raise AmbiguousPublicInstrument
+        if lookup is not None:
+            lookup.absent_disclosure = True
         return None
     rows = disclosures
     # Preserve the market disclosure path. With no visible trade, a verified
