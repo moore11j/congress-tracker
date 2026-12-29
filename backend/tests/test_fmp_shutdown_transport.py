@@ -10,7 +10,7 @@ from app import ingest_house, ingest_senate, ingest_run
 from app.clients import fmp
 import app.main as main
 from app.services import (ai_marketing, fmp_client, fmp_market_snapshot, fmp_news,
-                          fundamentals_cache, market_pressure_ingest,
+                          fundamentals_cache,
                           operational_intelligence, price_lookup, provider_usage,
                           quote_lookup, ticker_financials, ticker_meta)
 
@@ -90,7 +90,6 @@ def test_previous_close_budget_exhaustion_has_no_transport(monkeypatch):
     lambda: operational_intelligence._fmp_rows('earning-call-transcript', {'symbol': 'AAPL'}),
     lambda: price_lookup.get_index_eod_map('SPY', '2026-10-01', '2026-10-06'),
     lambda: quote_lookup.get_index_quote('SPY'),
-    lambda: market_pressure_ingest._fetch_latest_intraday_minute('AAPL'),
     lambda: ticker_meta._fetch_symbol_meta('AAPL'),
     lambda: ticker_meta._fetch_cik_meta('0000320193'),
 ])

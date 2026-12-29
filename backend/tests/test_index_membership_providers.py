@@ -8,7 +8,6 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
-from app.entitlements import ENTITLEMENTS
 from app.models import IndexMembership, Security, UserAccount, Watchlist, WatchlistItem
 from app.services import index_memberships
 from app.services.index_memberships import (
@@ -22,7 +21,6 @@ from app.services.index_memberships import (
     refresh_index_memberships_from_provider,
     validate_membership_dataset,
 )
-from app.services.market_pressure import build_market_pressure_response
 
 
 def _session_factory():
@@ -196,24 +194,3 @@ def test_failed_activation_preserves_prior_records(db, monkeypatch):
         refresh_index_memberships_from_dataset(db, _dataset("sp500", _sp_symbols()[:-1] + ["NEW"], rev="new"))
     active = db.query(IndexMembership).filter_by(index_code="sp500", is_active=True).all()
     assert sorted(row.symbol for row in active) == sorted(_sp_symbols())
-
-
-def test_market_pressure_request_path_makes_no_wikipedia_calls(db, monkeypatch):
-    user = UserAccount(email="owner@example.com")
-    db.add(user)
-    db.commit()
-
-    def forbidden_provider(*_args, **_kwargs):
-        raise AssertionError("request path must not call membership providers")
-
-    monkeypatch.setattr(WikipediaIndexMembershipProvider, "fetch_memberships", forbidden_provider)
-    response = build_market_pressure_response(
-        db,
-        universe="watchlist",
-        period="1d",
-        view="market_pressure",
-        entitlements=ENTITLEMENTS["pro"],
-        user=user,
-        confirmation_loader=lambda _db, _symbols: {},
-    )
-    assert response["universe"] == "watchlist"

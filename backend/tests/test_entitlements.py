@@ -28,6 +28,7 @@ from app.models import (
     UserAccount,
     Watchlist,
     WatchlistItem,
+    WatchlistAlertRule,
     WatchlistViewState,
 )
 from app.routers.notifications import NotificationSubscriptionPayload, put_notification_subscription
@@ -51,6 +52,7 @@ def _session():
             UserAccount.__table__,
             Watchlist.__table__,
             WatchlistItem.__table__,
+            WatchlistAlertRule.__table__,
             WatchlistViewState.__table__,
         ],
     )
@@ -106,9 +108,9 @@ def test_advanced_intelligence_features_are_pro_only_even_if_gates_drift():
     assert ENTITLEMENTS["premium"].limit("institutional_feed") == 0
     assert ENTITLEMENTS["premium"].limit("institutional_filters") == 0
     assert ENTITLEMENTS["premium"].limit("macro_positioning") == 0
-    assert ENTITLEMENTS["premium"].limit("market_pressure") == 0
+    assert "market_pressure" not in DEFAULT_FEATURE_GATES
     assert ENTITLEMENTS["premium"].limit("walnut_strategies") == 0
-    for feature in ("options_flow_feed", "options_flow_filters", "institutional_feed", "institutional_filters", "macro_positioning", "market_pressure", "walnut_strategies"):
+    for feature in ("options_flow_feed", "options_flow_filters", "institutional_feed", "institutional_filters", "macro_positioning", "walnut_strategies"):
         assert feature not in ENTITLEMENTS["premium"].features
         assert feature in ENTITLEMENTS["pro"].features
         assert DEFAULT_FEATURE_GATES[feature]["required_tier"] == "pro"
@@ -132,13 +134,14 @@ def test_advanced_intelligence_features_are_pro_only_even_if_gates_drift():
 
         premium = entitlements_for_user(db, premium_user)
         pro = entitlements_for_user(db, pro_user)
-        for feature in ("options_flow_feed", "options_flow_filters", "institutional_feed", "institutional_filters", "macro_positioning", "market_pressure", "walnut_strategies"):
+        for feature in ("options_flow_feed", "options_flow_filters", "institutional_feed", "institutional_filters", "macro_positioning", "walnut_strategies"):
             assert premium.has_feature(feature) is False
             assert pro.has_feature(feature) is True
 
         gates = {row["feature_key"]: row["required_tier"] for row in feature_gate_payloads(db)}
         config = {row["feature_key"]: row["required_tier"] for row in plan_config_payload(db)["features"]}
-        for feature in ("options_flow_feed", "options_flow_filters", "institutional_feed", "institutional_filters", "macro_positioning", "market_pressure", "walnut_strategies"):
+        assert "market_pressure" not in gates and "market_pressure" not in config
+        for feature in ("options_flow_feed", "options_flow_filters", "institutional_feed", "institutional_filters", "macro_positioning", "walnut_strategies"):
             assert gates[feature] == "pro"
             assert config[feature] == "pro"
     finally:
@@ -169,7 +172,6 @@ def test_admin_entitlements_include_all_paid_feature_sources():
             "institutional_feed",
             "institutional_filters",
             "macro_positioning",
-            "market_pressure",
             "screener_monitoring",
             "event_calendar",
         ):

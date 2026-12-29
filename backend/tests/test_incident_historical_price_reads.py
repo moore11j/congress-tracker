@@ -12,7 +12,6 @@ from app.models import ConfirmationScoreSnapshot, OutcomeEntry, OutcomeHorizonOb
 from app.services import confirmation_score, outcome_ledger
 from app.services.chart_session_returns import intraday_session_returns
 from app.services.feed_pnl_enrichment import _cached_entry_close
-from app.services.market_pressure_ingest import _previous_closes
 from app.services.outcome_integrity import (
     canonical_price_path, entry_price_invariant, materialize_outcome_horizons, regular_session_price,
 )
@@ -100,10 +99,7 @@ def test_legacy_source_keeps_regular_session_clock(db):
     assert context["price"] == 93.71
     assert datetime.fromisoformat(context["price_as_of"]) == datetime(2026, 12, 7, 16, tzinfo=NY)
 
-def test_market_pressure_feed_and_strategy_all_use_friday_for_sunday(db):
-    assert _previous_closes(db, ["NBIS", "IBM"], MONDAY) == {
-        "NBIS": ("2026-12-04", 101.65), "IBM": ("2026-12-06", 93.71),
-    }
+def test_feed_and_strategy_all_use_friday_for_sunday(db):
     assert _cached_entry_close(db, "NBIS", SUNDAY.isoformat()).date == FRIDAY.isoformat()
     result = position_prices(db, symbol="NBIS", entry_date=FRIDAY, as_of=SUNDAY)
     assert result["lastPrice"] == 101.65 and result["priceAsOfDate"] == FRIDAY.isoformat()

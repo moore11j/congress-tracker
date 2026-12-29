@@ -52,7 +52,7 @@ CRON_TZ=America/Los_Angeles
 # The calendar flag also skips weekday market holidays; retain the prior cache.
 41 16 * * 1-5 cd /app && python -m app.ingest_run --job outcome-ledger-price-hydrator --trading-days-only && python -m app.ingest_run --job outcome-ledger-cache-warm --trading-days-only
 45 5 * * 1-5 cd /app && python -m app.ingest_run --job outcome-ledger-cache-warm --trading-days-only
-5 7-13 * * 1-5 cd /app && python -m app.jobs.refresh_market_pressure_snapshots --all
+5 7-13 * * 1-5 cd /app && python -m app.jobs.refresh_shared_quotes
 # Leaderboards refresh from their canonical sources once per business day.
 # The public pages read the stored snapshot only.
 0 18 * * 1-5 cd /app && python -m app.jobs.refresh_leaderboard_snapshots

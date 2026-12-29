@@ -105,10 +105,9 @@ def test_benchmark_entitlement_failure_does_not_fall_back(monkeypatch):
         quotes.get_index_quote('SPY')
 
 
-def test_market_pressure_delayed_quotes_preserve_daily_history_and_metadata(monkeypatch, db):
-    from app.models import Security, MarketPressureSnapshot
-    from app.services import market_pressure_ingest as ingest, market_pressure
-    import json
+def test_shared_delayed_quotes_preserve_daily_history_and_metadata(monkeypatch, db):
+    from app.models import Security
+    from app.jobs.refresh_shared_quotes import refresh_shared_quotes
     now = datetime.now(timezone.utc)
     # Keep the test inside the same New York session even at midnight.
     now = now.replace(hour=19, minute=0, second=0, microsecond=0) - timedelta(days=1)
@@ -116,8 +115,6 @@ def test_market_pressure_delayed_quotes_preserve_daily_history_and_metadata(monk
     db.add(Security(symbol='SPY', name='SPY', asset_class='etf'))
     db.add(PriceCache(symbol='SPY', date=now.date().isoformat(), close=99))
     db.commit()
-    monkeypatch.setattr(market_pressure, '_resolve_universe_symbols', lambda *a, **k: ['SPY'])
-    monkeypatch.setattr(market_pressure, '_default_confirmation_loader', lambda *a, **k: {})
     network(monkeypatch, lambda u, p: response({'status': 'DELAYED', 'tickers': [
         {'ticker': 'SPY', 'min': {'t': observed.timestamp() * 1000, 'c': 110}, 'prevDay': {'c': 100}}]}))
     # Frozen service clock avoids a synthetic prior-session quote being treated as stale.
@@ -128,25 +125,11 @@ def test_market_pressure_delayed_quotes_preserve_daily_history_and_metadata(monk
             row['is_stale'] = False
         return rows
     monkeypatch.setattr(client.MassiveStocksClient, 'snapshots', snapshots)
-    result = ingest.refresh_market_pressure_universe_snapshot(db, universe='etf', generated_at=now)
-    assert result.fetched_count == 1
+    assert refresh_shared_quotes(db) == {'symbols': 1, 'quotes': 1}
     quote = db.get(QuoteCache, 'SPY')
     assert quote.asof_ts == observed.replace(tzinfo=None)
     assert quotes.persisted_quote_metadata(quote)['source'] == 'massive_minute_snapshot'
     assert db.query(PriceCache).one().close == 99
-    snapshot = db.query(MarketPressureSnapshot).one()
-    assert snapshot.price_change_pct == 10
-    tile = json.loads(snapshot.tile_json)
-    assert tile['priceDelayMinutes'] == 15
-    assert tile['priceStartAt'] is None
-    # Unverified legacy cache cannot become a valid selected-provider reading.
-    monkeypatch.setattr(ingest, 'get_current_prices_meta_db', lambda *a, **k: {
-        'SPY': {'price': 111, 'asof_ts': now, 'source': 'cache_unverified_provider'}})
-    result = ingest.refresh_market_pressure_universe_snapshot(db, universe='etf', generated_at=now)
-    assert result.skipped_count == 1
-    assert result.status == 'unavailable'
-    db.expire_all()
-    assert db.query(MarketPressureSnapshot).one().price is None
 
 
 def test_snapshot_uses_minute_time_not_day_or_updated_and_preserves_cache_age(monkeypatch, db):
@@ -488,13 +471,12 @@ def test_daily_history_rejects_unfinished_session_and_multiple_daily_windows(mon
     assert prices._selected_massive_bars('AAPL', '2026-10-05', '2026-10-06', adjusted=True) == ({}, None)
 
 
-def test_legacy_market_pressure_preserves_existing_daily_close_and_quote_time(monkeypatch, db):
-    from app.services import market_pressure_ingest as ingest
+def test_legacy_quote_write_preserves_existing_daily_close_and_quote_time(monkeypatch, db):
     monkeypatch.setenv('STOCK_PRICE_PROVIDER', 'fmp')
     observed = datetime(2026, 10, 6, 15, tzinfo=timezone.utc)
     db.add(PriceCache(symbol='AAPL', date='2026-10-06', close=90))
     db.commit()
-    ingest._write_price_caches(db, {'AAPL': 100}, {'AAPL': observed}, observed.date())
+    quotes.quote_cache_upsert_many(db, {'AAPL': 100}, asof_by_symbol={'AAPL': observed.replace(tzinfo=None)})
     assert db.get(PriceCache, ('AAPL', '2026-10-06')).close == 90
     assert db.get(QuoteCache, 'AAPL').asof_ts == observed.replace(tzinfo=None)
     assert db.get(QuoteCache, 'AAPL').quote_metadata_json is None
@@ -560,16 +542,3 @@ def test_partial_daily_write_only_preserves_compatible_metadata(db, compatible):
     row = db.get(PriceCache, ('AAPL', '2026-10-05'))
     assert row.raw_close is None and row.open_price is None and row.split_coefficient is None
     assert row.volume == 20 and row.dollar_volume == 200
-
-
-def test_selected_market_pressure_missing_previous_close_reports_partial(monkeypatch, db):
-    from app.models import Security
-    from app.services import market_pressure_ingest as ingest, market_pressure
-    now = datetime.now(timezone.utc)
-    db.add(Security(symbol='SPY', name='SPY', asset_class='etf'));db.commit()
-    monkeypatch.setattr(market_pressure, '_resolve_universe_symbols', lambda *a, **k: ['SPY'])
-    monkeypatch.setattr(market_pressure, '_default_confirmation_loader', lambda *a, **k: {})
-    monkeypatch.setattr(ingest, 'get_current_prices_meta_db', lambda *a, **k: {
-        'SPY': {'price': 100, 'asof_ts': now, 'source': 'massive_minute_snapshot', 'is_stale': False}})
-    result = ingest.refresh_market_pressure_universe_snapshot(db, universe='etf', generated_at=now)
-    assert result.status == 'partial' and result.fetched_count == 1
