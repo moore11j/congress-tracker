@@ -101,7 +101,7 @@ export const commercialFeaturePages = {
       "Save the ticker to a watchlist if the next catalyst or risk is worth monitoring.",
     ],
     access:
-      "Free access supports a starter workflow. Premium expands confirmation, comparison, alerts, and watchlists. Pro adds higher limits and advanced data layers such as institutional activity and market pressure.",
+      "Free access supports a starter workflow. Premium expands confirmation, comparison, alerts, and watchlists. Pro adds higher limits and institutional activity.",
     relatedLinks: [
       { title: "Stock analysis platform", body: "See the page focused on combined technical, fundamental, ownership, and event-driven analysis.", href: "/stock-analysis-platform" },
       { title: "Compare Walnut", body: "Review Walnut against specialist research and market-data tools.", href: "/compare" },
@@ -154,7 +154,7 @@ export const commercialFeaturePages = {
     workflow: [
       {
         title: "Market setup",
-        body: "Review price action, volume behavior, liquidity, trend state, and market pressure before moving deeper.",
+        body: "Review price action, volume behavior, liquidity, and trend state before moving deeper.",
         href: `${appUrl}/ticker/NVDA`,
       },
       {
@@ -176,7 +176,7 @@ export const commercialFeaturePages = {
       "Use the confirmation score to frame the current evidence, then inspect the underlying sections.",
     ],
     access:
-      "Core research starts on Free. Premium adds fuller confirmation and comparison workflows. Pro is the better fit when institutional activity, market pressure, and higher limits are part of the research process.",
+      "Core research starts on Free. Premium adds fuller confirmation and comparison workflows. Pro is the better fit when institutional activity and higher limits are part of the research process.",
     relatedLinks: [
       { title: "Stock research software", body: "See Walnut's broader research workflow for briefs, watchlists, and monitoring.", href: "/stock-research-software" },
       { title: "Stock analysis tools", body: "Open the current directory of Walnut analysis surfaces.", href: "/stock-analysis-tools" },
@@ -326,7 +326,7 @@ export const commercialFeaturePages = {
       "Use the research brief or monitoring workflow if the data changes the thesis.",
     ],
     access:
-      "Congress, insider, and contract research are part of Walnut's public research surface. Institutional activity and market pressure require Pro. Options flow is coming soon and is not available today.",
+      "Congress, insider, and contract research are part of Walnut's public research surface. Institutional activity requires Pro. Options flow is coming soon and is not available today.",
     relatedLinks: [
       { title: "Congress trades tracker", body: "Understand reported Congress disclosures and timing limits.", href: "/congress-trades" },
       { title: "Institutional activity tracker", body: "See the Phase 2 page focused on institutional holdings and filing lag.", href: "/institutional-activity-tracker" },
@@ -401,7 +401,7 @@ export const commercialFeaturePages = {
       "Use Pro-level workflows when institutional activity is central to the research process.",
     ],
     access:
-      "Institutional activity, institutional filters, market pressure, and related higher-limit workflows are Pro-level features in the current public plan model.",
+      "Institutional activity, institutional filters, and related higher-limit workflows are Pro-level features in the current public plan model.",
     relatedLinks: [
       { title: "Institutional filings tracker", body: "Read the current public overview of Walnut's institutional filing workflow.", href: "/institutional-filings" },
       { title: "NVIDIA institutional ownership research", body: "Work through a dated filing analysis, keeping reported share changes separate from live buying.", href: "/research/who-is-buying-nvidia-stock-in-the-latest-13f-filings" },

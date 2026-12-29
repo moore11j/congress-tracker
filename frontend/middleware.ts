@@ -414,6 +414,10 @@ async function routeRequest(request: NextRequest) {
     return NextResponse.redirect(canonicalUrl, 301);
   }
 
+  if (pathname === "/market-pressure" || pathname === "/market-pressure/") {
+    return withNoindex(new NextResponse("The market map has been retired.", { status: 410 }));
+  }
+
   if (pathname === "/robots.txt") {
     return robotsTxtResponse(host);
   }

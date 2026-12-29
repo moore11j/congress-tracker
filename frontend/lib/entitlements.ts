@@ -34,7 +34,6 @@ export type EntitlementFeature =
   | "institutional_feed"
   | "institutional_filters"
   | "macro_positioning"
-  | "market_pressure"
   | "walnut_strategies"
   | "api_webhooks"
   | "view_research_memory"
@@ -102,7 +101,6 @@ export const defaultEntitlements: Entitlements = {
     institutional_feed: 0,
     institutional_filters: 0,
     macro_positioning: 0,
-    market_pressure: 0,
     walnut_strategies: 0,
     api_webhooks: 0,
     view_research_memory: 0,
@@ -151,7 +149,6 @@ export const premiumEntitlements: Entitlements = {
     institutional_feed: 0,
     institutional_filters: 0,
     macro_positioning: 0,
-    market_pressure: 0,
     walnut_strategies: 0,
     api_webhooks: 0,
     view_research_memory: 1,
@@ -230,7 +227,6 @@ export const proEntitlements: Entitlements = {
     institutional_feed: 1,
     institutional_filters: 1,
     macro_positioning: 1,
-    market_pressure: 1,
     walnut_strategies: 1,
     api_webhooks: 1,
     view_research_memory: 1,
@@ -272,7 +268,6 @@ export const proEntitlements: Entitlements = {
     "institutional_feed",
     "institutional_filters",
     "macro_positioning",
-    "market_pressure",
     "walnut_strategies",
     "api_webhooks",
     "view_research_memory",
