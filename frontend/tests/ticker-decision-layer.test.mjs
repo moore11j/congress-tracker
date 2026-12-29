@@ -48,8 +48,9 @@ test("ticker overview does not label neutral scores as exceptional neutral", () 
 });
 
 test("macro positioning is a real lazy ticker tab", () => {
-  assert.match(card, /type ContextTab = "overview" \| "news" \| "financials" \| "ownership" \| "events" \| "macro"/);
-  assert.match(card, /onClick=\{\(\) => setActiveTab\("macro"\)\}/);
+  assert.match(card, /const MORE_TABS:[\s\S]*key: "macro", label: "Macro Positioning"/);
+  assert.match(card, /MORE_TABS\.find\([\s\S]*if \(item\) selectTab\(item\.key\)/);
+  assert.match(card, /if \(activeTab !== "macro"\)[\s\S]*return;[\s\S]*getTickerMacroPositioning/);
   assert.match(card, /getTickerMacroPositioning\(symbol/);
   assert.match(card, /activeTab === "macro"/);
 });

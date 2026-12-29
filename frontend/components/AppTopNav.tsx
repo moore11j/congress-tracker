@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { trackNavigation } from "@/lib/navigationTrial";
 import { usePathname } from "next/navigation";
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { HorizontalScrollIndicators, useHorizontalScrollAffordance } from "@/components/ui/HorizontalScrollAffordance";
@@ -36,8 +37,6 @@ const toolsNavGroups = [
       { href: "/retirement-calculator", label: "Retirement Calculator", icon: "◷", description: "Plan savings, investment growth, and retirement income" },
       { href: "/options-calculator", label: "Options Calculator", icon: "⌁", description: "Build strategies and explore options profit, loss, and Greeks" },
       { href: "/backtesting", label: "Backtesting", icon: "↗︎", description: "Test strategies against history" },
-      { href: "/signal-mixer", label: "Signal Mixer", icon: "⊕", description: "Explore returns after combinations of disclosures" },
-      { href: "/market-pressure", label: "Market Maps", icon: "◫", description: "Visualize market pressure" },
     ],
   },
 ] as const;
@@ -265,6 +264,7 @@ export function AppTopNav() {
               key={link.href}
               href={link.href}
               prefetch={false}
+              onClick={() => trackNavigation("main", link.href)}
               aria-current={active ? "page" : undefined}
               className={`flex min-h-11 items-center rounded-full px-3 py-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/50 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 lg:min-h-0 lg:px-2.5 lg:py-1 ${
                 active
@@ -328,7 +328,7 @@ export function AppTopNav() {
                           role="menuitem"
                           data-profiles-link
                           aria-current={itemActive ? "page" : undefined}
-                          onClick={() => setProfilesOpen(false)}
+                          onClick={() => { trackNavigation("profile", item.href); setProfilesOpen(false); }}
                           className={`grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 rounded-md px-1 py-2.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/50 ${
                             itemActive ? "bg-emerald-400/15 text-emerald-100" : "text-slate-200 hover:bg-white/5 hover:text-white"
                           }`}
@@ -398,7 +398,7 @@ export function AppTopNav() {
                         role="menuitem"
                         data-tools-link
                         aria-current={active ? "page" : undefined}
-                        onClick={() => setToolsOpen(false)}
+                        onClick={() => { trackNavigation("tool", item.href); setToolsOpen(false); }}
                         className={`grid grid-cols-[1.5rem_minmax(0,1fr)] gap-2 rounded-md px-1 py-2.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/50 ${
                           active ? "bg-emerald-400/15 text-emerald-100" : "text-slate-200 hover:bg-white/5 hover:text-white"
                         }`}

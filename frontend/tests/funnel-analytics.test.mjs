@@ -116,11 +116,10 @@ test("homepage CTAs and contextual gates preserve required destinations", () => 
   assert.match(pricing, /signupQuery.set\("plan", tier\)/);
   assert.match(pricing, /signupQuery.set\("interval", billingInterval\)/);
 });
-test("retention success events do not fire when existing follows are loaded", () => {
-  const source = fs.readFileSync("components/strategies/StrategyFollowButton.tsx", "utf8");
-  const load = source.slice(source.indexOf("getStrategySubscription(slug)"), source.indexOf("async function saveSubscription"));
-  assert.doesNotMatch(load, /trackEvent/);
-  assert.match(source, /if \(!following && result.subscription.isActive\) trackEvent\("strategy_followed"/);
+test("strategy detail preserves the monitoring anchor without offering subscriptions", () => {
+  const source = fs.readFileSync("components/strategies/StrategyDetail.tsx", "utf8");
+  assert.match(source, /id="strategy-monitoring"/);
+  assert.doesNotMatch(source, /StrategyFollowButton|Follow this strategy|strategy_followed/);
 });
 
 test("Opened sort orders dates both ways, uses deterministic ties, and leaves source rows intact", () => {

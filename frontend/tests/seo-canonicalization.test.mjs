@@ -238,7 +238,7 @@ test("FAQ canonical, Open Graph and internal destinations agree on the preferred
   assert.equal(metadata.alternates.canonical, "https://walnutmarkets.com/faq");
   assert.equal(metadata.openGraph.url, "https://walnutmarkets.com/faq");
   assert.equal(metadata.robots.index, true);
-  for (const file of ["components/AppTopNav.tsx", "components/auth/AccountNav.tsx", "components/insider/InsiderAnalyticsClient.tsx", "components/landing/MarketingHeader.tsx", "components/landing/ComparisonPages.tsx", "app/landing/page.tsx", "app/reddit/stock-research/page.tsx", "public/llms.txt"]) {
+  for (const file of ["components/AppTopNav.tsx", "components/auth/AccountNav.tsx", "components/insider/InsiderAnalyticsClient.tsx", "components/landing/MarketingHeader.tsx", "components/landing/ComparisonPages.tsx", "app/landing/page.tsx", "public/llms.txt"]) {
     const source = fs.readFileSync(path.join(root, file), "utf8");
     assert.ok(source.includes("https://walnutmarkets.com/faq"), file);
     assert.doesNotMatch(source, /(?:www\.|app\.)walnutmarkets\.com\/faq|\$\{(?:appUrl|WALNUT_APP_URL)\}\/faq/);

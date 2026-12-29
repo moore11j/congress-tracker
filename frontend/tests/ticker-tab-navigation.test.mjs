@@ -116,10 +116,14 @@ function renderTab(activeTab) {
   return renderToStaticMarkup(React.createElement(Card, { symbol: 'DEMO', overview: 'Overview content' }));
 }
 
-test('rendered tabs follow the requested order and retain Research after Analysts', () => {
+test('eight primary tabs and a separate accessible More selector retain research', () => {
   const html = renderTab('overview');
   const labels = [...html.matchAll(/role="tab"[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
-  assert.deepEqual(labels, ['Overview', 'Chart', 'News', 'Events/Filings', 'Financials', 'Ownership', 'Congress', 'Insider', 'Government contracts', 'Signals', 'Macro Positioning', 'Valuations', 'Analysts', 'Research']);
+  assert.deepEqual(labels, ['Overview', 'Chart', 'Financials', 'Filings', 'Ownership', 'Insider', 'Congress', 'Government contracts']);
+  assert.match(html, /aria-label="More ticker sections"/);
+  assert.deepEqual([...html.matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map(match => match[1]), ['More', 'News', 'Signals', 'Research', 'Macro Positioning']);
+  assert.match(html, /aria-expanded="false" aria-controls="analyst-summary"/);
+  assert.doesNotMatch(html, /Valuations/);
   assert.match(html, /aria-label="Scroll tabs right"/);
   assert.match(html, /aria-label="Scroll tabs left"/);
 });

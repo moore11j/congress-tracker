@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { trackSavedScreen } from "@/lib/navigationTrial";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -674,6 +675,7 @@ export function SavedViewsBar({
   };
 
   const openSaveModal = (mode: "save" | "save-as" = "save") => {
+    if (surface === "screener") trackSavedScreen("save");
     if (!canCreateSavedView()) return;
 
     const fallback = mode === "save-as" && activeView ? `${activeView.name} copy` : defaultName(surface, currentParams);
@@ -931,13 +933,12 @@ export function SavedViewsBar({
               >
                 Save {viewNoun}
               </button>
-              <button
-                type="button"
-                onClick={() => setAuthGateOpen(true)}
-                className="inline-flex h-8 items-center rounded-lg border border-slate-800 bg-slate-950/30 px-3 text-slate-400 transition hover:border-white/20 hover:text-slate-200"
-              >
-                Sign in to sync
-              </button>
+              {surface !== "screener" ? (
+                <button type="button" onClick={() => setAuthGateOpen(true)}
+                  className="inline-flex h-8 items-center rounded-lg border border-slate-800 bg-slate-950/30 px-3 text-slate-400 transition hover:border-white/20 hover:text-slate-200">
+                  Sign in to sync
+                </button>
+              ) : null}
             </>
           ) : (
             <>
@@ -993,7 +994,7 @@ export function SavedViewsBar({
                               <button
                                 key={view.id}
                                 type="button"
-                                onClick={() => applyView(view)}
+                                onClick={() => { if (surface === "screener") trackSavedScreen("apply"); applyView(view); }}
                                 className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition ${
                                   isActive ? "bg-emerald-400/10 text-emerald-100" : "text-slate-200 hover:bg-slate-900"
                                 }`}

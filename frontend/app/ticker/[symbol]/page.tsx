@@ -26,7 +26,6 @@ import {
 } from "@/components/ticker/TickerActivityText";
 import { TickerContextCard } from "@/components/ticker/TickerContextCard";
 import { TickerPriceHeader } from "@/components/ticker/TickerPriceHeader";
-import { TickerResearchMemoryCard } from "@/components/ticker/TickerResearchMemoryCard";
 import { TickerDecisionPanels } from "@/components/ticker/TickerDecisionPanels";
 import { TickerFundamentalsSnapshot } from "@/components/ticker/TickerFundamentalsSnapshot";
 import { TickerSourceAlignment } from "@/components/ticker/TickerSourceAlignment";
@@ -1436,13 +1435,11 @@ function TickerOverviewPanel({
 
       <TickerFundamentalsSnapshot summary={fundamentals} />
       <TickerDecisionPanels layer={layer} locked={confirmationLocked} />
-      <Link href="/signal-mixer" className="mt-4 inline-flex rounded-lg border border-sky-300/20 bg-sky-300/5 px-3 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-300/10">Explore signal combinations →</Link>
       {similarHistoricalSetupsLocked ? (
         <TickerInterpretationPremiumLock title="Similar Historical Setups" description="Explore comparable confirmation setups and historical outcomes with Premium." />
       ) : (
         <SimilarHistoricalSetupsCard setups={similarHistoricalSetups} symbol={symbol} />
       )}
-      <TickerResearchMemoryCard symbol={symbol} />
     </div>
   );
 }

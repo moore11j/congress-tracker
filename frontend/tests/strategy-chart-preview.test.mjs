@@ -16,7 +16,6 @@ function load(file) {
   if(name==='@/lib/strategyPresentation')return load('../lib/strategyPresentation.ts');
   if(name==='@/components/backtesting/BacktestChart')return {BacktestChart:({timeline})=>React.createElement('div',{'data-chart-end':timeline.at(-1)?.date,'data-chart-value':timeline.at(-1)?.strategy_value,'data-chart-cash':timeline.at(-1)?.cash})};
   if(name==='@/components/billing/UpgradePrompt')return {UpgradePrompt:()=>null};
-  if(name==='@/components/strategies/StrategyFollowButton')return {StrategyFollowButton:()=>null};
   return require(name);
  }});
  return exports;

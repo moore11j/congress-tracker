@@ -14,26 +14,17 @@ const contract = read("lib/marketPressure.ts");
 const api = read("lib/api.ts");
 const middleware = read("middleware.ts");
 
-test("Compare appears between Backtesting and Maps in the shared top navigation", () => {
-  const backtestingIndex = nav.indexOf('{ href: "/backtesting", label: "Backtesting" }');
-  const compareIndex = nav.indexOf('{ href: "/compare", label: "Compare" }');
-  const marketPressureIndex = nav.indexOf('{ href: "/market-pressure", label: "Maps" }');
-  const pricingIndex = nav.indexOf('{ href: "/pricing", label: "Pricing" }');
-  assert.ok(backtestingIndex > -1, "Backtesting nav item is missing");
-  assert.ok(compareIndex > -1, "Compare nav item is missing");
-  assert.ok(marketPressureIndex > -1, "Maps nav item is missing");
-  assert.ok(pricingIndex > -1, "Pricing nav item is missing");
-  assert.ok(backtestingIndex < compareIndex, "Compare should appear after Backtesting");
-  assert.ok(compareIndex < marketPressureIndex, "Compare should appear before Maps");
-  assert.ok(marketPressureIndex < pricingIndex, "Maps should appear before Pricing");
-  assert.match(nav, /basePath === "\/compare"/);
+test("Tools keeps Compare and Backtesting while omitting Maps and Signal Mixer", () => {
+  assert.match(nav, /href: "\/compare", label: "Compare"/);
+  assert.match(nav, /href: "\/backtesting", label: "Backtesting"/);
+  assert.doesNotMatch(nav, /market-pressure|signal-mixer/);
   assert.match(nav, /usePathname/);
 });
 
 test("Market Pressure uses the responsive shared nav rather than a duplicate mobile implementation", () => {
   assert.match(nav, /overflow-x-auto/);
   assert.match(nav, /topNavLinks\.map/);
-  assert.equal((nav.match(/label: "Maps"/g) ?? []).length, 1);
+  assert.doesNotMatch(nav, /label: "(?:Market )?Maps"/);
 });
 
 test("/market-pressure route renders a discoverable page with metadata", () => {
@@ -41,7 +32,7 @@ test("/market-pressure route renders a discoverable page with metadata", () => {
   assert.match(page, /title: "Market Pressure Map \| Walnut Markets"/);
   assert.match(client, /text-emerald-300">Maps<\/p>[\s\S]*Market Pressure Map/);
   assert.match(loading, /text-emerald-300">Maps<\/p>[\s\S]*terminal-loading-progress-fill/);
-  assert.match(page, /canonical: "\/market-pressure"/);
+  assert.match(page, /appPageMetadata\("\/market-pressure"/);
   assert.match(page, /optionalPageAuthState/);
   assert.doesNotMatch(page, /VerifiedSessionGuard/);
   assert.doesNotMatch(middleware, /"\/market-pressure"/);

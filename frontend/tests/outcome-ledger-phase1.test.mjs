@@ -21,11 +21,11 @@ test("top navigation exposes Outcomes and groups existing tools under Tools", ()
   assert.match(nav, /document\.addEventListener\("mousedown", closeOnOutsideClick\)/);
   assert.match(nav, /event\.key === "Escape"/);
   assert.match(nav, /Stock Research[\s\S]*\/screener[\s\S]*Screener[\s\S]*\/compare[\s\S]*Compare/);
-  assert.match(nav, /Analysis[\s\S]*\/backtesting[\s\S]*Backtesting[\s\S]*\/market-pressure[\s\S]*Market Maps/);
+  assert.match(nav, /Analysis[\s\S]*\/backtesting[\s\S]*Backtesting/);
   assert.match(nav, /Find stocks matching specific criteria/);
   assert.match(nav, /Compare companies and Walnut evidence/);
   assert.match(nav, /Test strategies against history/);
-  assert.match(nav, /Visualize market pressure/);
+  assert.doesNotMatch(nav, /Visualize market pressure|signal-mixer/);
   assert.doesNotMatch(nav, /label: "Screener" \},\s*\{ href: "\/leaderboards/);
   assert.match(nav, /Leaderboards[\s\S]*Tools[\s\S]*Pricing/);
 });

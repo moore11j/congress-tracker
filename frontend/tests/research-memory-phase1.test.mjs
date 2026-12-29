@@ -8,7 +8,6 @@ const workspace = read("components/research-memory/ResearchMemoryWorkspace.tsx")
 const evidencePanel = read("components/research-memory/ResearchEvidencePanel.tsx");
 const monitoring = read("app/monitoring/page.tsx");
 const tickerPage = read("app/ticker/[symbol]/page.tsx");
-const tickerCard = read("components/ticker/TickerResearchMemoryCard.tsx");
 const operationalCard = read("components/ticker/TickerOperationalIntelligenceCard.tsx");
 const operationalProvider = read("components/ticker/TickerOperationalIntelligenceProvider.tsx");
 const contextCard = read("components/ticker/TickerContextCard.tsx");
@@ -16,13 +15,12 @@ const indexPage = read("app/monitoring/research/page.tsx");
 const detailPage = read("app/monitoring/research/[id]/page.tsx");
 const api = read("lib/api.ts");
 
-test("Research Memory feature flag controls navigation and ticker entry", () => {
-  assert.match(monitoring, /NEXT_PUBLIC_RESEARCH_MEMORY_ENABLED !== "false"/);
-  assert.match(tickerCard, /NEXT_PUBLIC_RESEARCH_MEMORY_ENABLED !== "false"/);
-  assert.match(tickerCard, /if \(!enabled\) return null/);
-  assert.match(tickerPage, /TickerResearchMemoryCard/);
-  assert.match(tickerCard, /No active thesis/);
-  assert.match(tickerCard, /Create thesis/);
+test("private research routes survive without monitoring and ticker prompts", () => {
+  assert.doesNotMatch(monitoring, /href="\/monitoring\/research"/);
+  assert.doesNotMatch(tickerPage, /TickerResearchMemoryCard/);
+  assert.doesNotMatch(operationalCard, /Build a thesis/);
+  assert.match(indexPage, /requirePageAuth/);
+  assert.match(detailPage, /requirePageAuth/);
 });
 
 test("index, creation chooser, and three paths have coherent states", () => {
@@ -69,7 +67,6 @@ test("activated surfaces truthfully describe source-linked monitoring without a 
   assert.match(workspace, /Operational-source evidence is processed and matched to eligible claims/);
   assert.match(evidencePanel, /This is not a thesis-health score/);
   assert.match(workspace, /Coverage labels describe expected source coverage/);
-  assert.match(tickerCard, /operating-source evidence is matched as it is processed/);
 });
 
 test("ticker operating intelligence is source-linked and avoids a fake thesis-health state", () => {
