@@ -46,7 +46,7 @@ const pricingFaq = [
   },
   {
     question: "Which plan includes institutional activity?",
-    answer: "Institutional activity, institutional filters, market pressure, and macro positioning are Pro-level features.",
+    answer: "Institutional activity, institutional filters, and macro positioning are Pro-level features.",
   },
   {
     question: "Can I cancel a paid plan?",

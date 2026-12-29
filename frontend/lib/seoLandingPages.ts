@@ -395,12 +395,6 @@ export const seoLandingPages: Record<SeoLandingPageKey, SeoLandingPage> = {
             label: requiredTierLabel("macro_positioning"),
           },
           {
-            title: "Market pressure",
-            body: "Use sector-organized pressure maps to understand where price movement and confirmation context are concentrated.",
-            href: `${appUrl}/market-pressure`,
-            label: requiredTierLabel("market_pressure"),
-          },
-          {
             title: "Options flow",
             body: "Options flow access is planned as a Pro-level data layer and should be treated as availability-gated.",
             href: "/pricing",
@@ -420,7 +414,7 @@ export const seoLandingPages: Record<SeoLandingPageKey, SeoLandingPage> = {
       {
         question: "What stock analysis tools does Walnut include?",
         answer:
-          "Walnut includes ticker pages, technical and fundamental context, the stock screener, comparisons, Congress and insider disclosure research, institutional filings, government contracts, macro positioning, market pressure, and confirmation research.",
+          "Walnut includes ticker pages, technical and fundamental context, the stock screener, comparisons, Congress and insider disclosure research, institutional filings, government contracts, macro positioning, and confirmation research.",
       },
       {
         question: "How do I open a tool from this page?",

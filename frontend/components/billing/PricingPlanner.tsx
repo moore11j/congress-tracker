@@ -63,7 +63,6 @@ const featureOrderByCategory: Record<string, Record<string, number>> = {
     institutional_feed: 10,
     institutional_filters: 20,
     macro_positioning: 25,
-    market_pressure: 28,
     walnut_strategies: 29,
     options_flow_feed: 30,
     options_flow_filters: 35,
@@ -226,6 +225,8 @@ export function PricingPlanner({ config }: { config: PlanConfig }) {
   const featuresByCategory = useMemo(() => {
     const grouped = new Map<string, PlanConfigFeature[]>();
     for (const feature of [...activeConfig.features].sort((a, b) => a.sort_order - b.sort_order)) {
+      // Existing plan responses can still include the retired map.
+      if (feature.feature_key === "market_pressure") continue;
       const category = categoryFor(feature.feature_key);
       grouped.set(category, [...(grouped.get(category) ?? []), feature]);
     }

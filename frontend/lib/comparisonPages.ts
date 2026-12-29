@@ -480,7 +480,7 @@ export const comparisonPages: Record<string, CompetitorComparisonPage> = {
     rows: [
       { label: "Primary use case", walnut: "Ticker investigation and research judgment", competitor: "Market scanning, screening, maps, charts, and overview" },
       { label: "Stock screening", walnut: "Available with research-context filters", competitor: "Core focus" },
-      { label: "Market maps", walnut: "Market pressure maps by plan", competitor: "Core visible workflow" },
+      { label: "Market maps", walnut: "Not offered", competitor: "Core visible workflow" },
       { label: "Charting", walnut: "Ticker chart context", competitor: "Broader charting and Elite real-time/advanced chart features" },
       { label: "Fundamentals", walnut: "Included in ticker research", competitor: "Available and recalculated regularly per FAQ" },
       { label: "Congress trading", walnut: "Integrated with ticker research", competitor: "Insider/nav data visible; Congress workflow not prominent in reviewed FAQ" },
