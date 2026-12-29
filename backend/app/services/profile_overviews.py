@@ -103,8 +103,8 @@ def profiles_summary(
     congress_previous = common("congress_previous", lambda: _congress_profile_period_metrics(db, since=previous_period_start, before=period_start))
     insider_current = common("insider_current", lambda: _insider_profile_period_metrics(db, since=period_start, before=period_end))
     insider_previous = common("insider_previous", lambda: _insider_profile_period_metrics(db, since=previous_period_start, before=period_start))
-    department_current = common("department_current", lambda: _government_contract_period_metrics(db, since=period_start, before=period_end))
-    department_previous = common("department_previous", lambda: _government_contract_period_metrics(db, since=previous_period_start, before=period_start))
+    department_current = _department_metrics(db, period_start, period_end, _batch)
+    department_previous = _department_metrics(db, previous_period_start, period_start, _batch)
     institutional_current, institutional_previous, institutional_comparison, institutional_period = common("institutional_current", lambda: _institutional_profile_period_metrics(db))
 
     congress_trade_count = congress_current["trades"]
@@ -215,15 +215,20 @@ def congress_overview(db: Session, *, chamber: str = "all", period_days: int = 3
     base = _event_query("congress_trade", since=since, chamber=chamber_value)
     previous = _event_query("congress_trade", since=prev_since, before=since, chamber=chamber_value)
 
-    total_trades = db.execute(select(func.count()).select_from(Event).where(*base)).scalar_one()
-    previous_trades = db.execute(select(func.count()).select_from(Event).where(*previous)).scalar_one()
-    buy_value = _sum_amount(db, base, sides=("buy", "purchase", "p-purchase"))
-    sell_value = _sum_amount(db, base, sides=("sell", "sale", "s-sale"))
-    previous_buy_value = _sum_amount(db, previous, sides=("buy", "purchase", "p-purchase"))
-    previous_sell_value = _sum_amount(db, previous, sides=("sell", "sale", "s-sale"))
-    member_identity = _congress_member_identity()
-    active_member_count = db.execute(select(func.count(func.distinct(member_identity))).where(*base, member_identity.is_not(None))).scalar_one()
-    average_trade_size = db.execute(select(func.avg(func.coalesce(Event.amount_max, Event.amount_min))).where(*base)).scalar_one()
+    # Aggregate each date range once. Keep unmatched sides NULL and include
+    # unnamed trades in counts and averages, but not in the distinct members.
+    amount = func.coalesce(Event.amount_max, Event.amount_min)
+    totals = (
+        func.count(),
+        func.sum(amount).filter(_side_clause(("buy", "purchase", "p-purchase"))),
+        func.sum(amount).filter(_side_clause(("sell", "sale", "s-sale"))),
+    )
+    total_trades, buy, sell, active_member_count, average_trade_size = db.execute(
+        select(*totals, func.count(func.distinct(_congress_member_identity())), func.avg(amount)).where(*base)
+    ).one()
+    previous_trades, previous_buy, previous_sell = db.execute(select(*totals).where(*previous)).one()
+    buy_value, sell_value = _float_or_int(buy), _float_or_int(sell)
+    previous_buy_value, previous_sell_value = _float_or_int(previous_buy), _float_or_int(previous_sell)
     analytics = _congress_market_analytics(db, since=prev_since, chamber=chamber_value)
     top_members, most_active_members, stocks = _top_congress_members(db, base), _most_active_congress_members(db, base), _most_traded_event_stocks(db, base)
     buyers = _top_event_actors(db, base, sides=("buy", "purchase", "p-purchase"))
@@ -426,7 +431,18 @@ def institutions_overview(db: Session, *, year: int | None = None, quarter: int 
     }
 
 
-def departments_overview(db: Session, *, fiscal_year: int | None = None, period_days: int = 365) -> dict[str, Any]:
+def _department_metrics(db: Session, since: date, before: date, batch: SummaryBatch | None):
+    # Only reuse public numbers from this scheduler run with identical dates.
+    # The overview uses local dates, while the summary uses UTC.
+    read = batch.read if batch else _uncached
+    return read(f"departments:{since}:{before}", lambda: _government_contract_period_metrics(
+        db, since=since, before=before
+    ))
+
+
+def departments_overview(
+    db: Session, *, fiscal_year: int | None = None, period_days: int = 365, _batch: SummaryBatch | None = None
+) -> dict[str, Any]:
     period_days = _bounded_period(period_days)
     today = date.today()
     since = today - timedelta(days=period_days)
@@ -434,8 +450,8 @@ def departments_overview(db: Session, *, fiscal_year: int | None = None, period_
     trend_since = today - timedelta(days=365 * 3)
     before = today + timedelta(days=1)
 
-    current = _government_contract_period_metrics(db, since=since, before=before)
-    previous = _government_contract_period_metrics(db, since=previous_since, before=since)
+    current = _department_metrics(db, since, before, _batch)
+    previous = _department_metrics(db, previous_since, since, _batch)
     comparison = _government_contract_comparison_status(db, today=today, period_days=period_days)
     comparison_available = comparison["status"] == "ok"
     previous_summary = previous if comparison_available else {}
@@ -1228,10 +1244,6 @@ def _event_query(event_type: str, *, since: datetime, before: datetime | None = 
 def _side_clause(sides: tuple[str, ...]) -> Any:
     lowered = [side.lower() for side in sides]
     return func.lower(func.coalesce(Event.trade_type, Event.transaction_type, "")).in_(lowered)
-
-
-def _sum_amount(db: Session, clauses: list[Any], *, sides: tuple[str, ...]) -> float | None:
-    return _float_or_int(db.execute(select(func.sum(func.coalesce(Event.amount_max, Event.amount_min))).where(*clauses, _side_clause(sides))).scalar_one())
 
 
 def _insider_transaction_filters(*, since: date | None = None, before: date | None = None, symbols: set[str] | None = None) -> list[Any]:
@@ -2391,25 +2403,29 @@ def _fastest_growing_vendors(db: Session, *, period_days: int = 365, limit: int 
 
 
 def _government_contract_period_metrics(db: Session, *, since: date, before: date) -> dict[str, Any]:
-    contract_filters = [GovernmentContract.award_date >= since, GovernmentContract.award_date < before]
-    action_filters = [GovernmentContractAction.action_date >= since, GovernmentContractAction.action_date < before]
-    contract_count = int(db.execute(select(func.count(GovernmentContract.id)).where(*contract_filters)).scalar_one() or 0)
-    modification_count = int(db.execute(select(func.count(GovernmentContractAction.id)).where(*action_filters)).scalar_one() or 0)
-    contract_value = float(db.execute(select(func.sum(GovernmentContract.award_amount)).where(*contract_filters)).scalar_one() or 0)
-    action_value = float(db.execute(select(func.sum(GovernmentContractAction.obligated_amount)).where(*action_filters)).scalar_one() or 0)
-    contract_symbols = db.execute(select(func.upper(GovernmentContract.symbol)).where(*contract_filters, GovernmentContract.symbol.is_not(None)).group_by(func.upper(GovernmentContract.symbol))).all()
-    action_symbols = db.execute(select(func.upper(GovernmentContractAction.symbol)).where(*action_filters, GovernmentContractAction.symbol.is_not(None)).group_by(func.upper(GovernmentContractAction.symbol))).all()
-    agencies = union_all(
-        select(func.trim(GovernmentContract.awarding_agency).label("agency")).where(*contract_filters, GovernmentContract.awarding_agency.is_not(None)),
-        select(func.trim(GovernmentContractAction.awarding_agency).label("agency")).where(*action_filters, GovernmentContractAction.awarding_agency.is_not(None)),
+    # Read each source once. Count distinct vendors and agencies across both,
+    # but keep the two monetary sums separate until after aggregation.
+    rows = union_all(
+        select(literal(False).label("action"), GovernmentContract.award_amount.label("amount"),
+               func.upper(GovernmentContract.symbol).label("vendor"),
+               func.trim(GovernmentContract.awarding_agency).label("agency"))
+        .where(GovernmentContract.award_date >= since, GovernmentContract.award_date < before),
+        select(literal(True), GovernmentContractAction.obligated_amount,
+               func.upper(GovernmentContractAction.symbol), func.trim(GovernmentContractAction.awarding_agency))
+        .where(GovernmentContractAction.action_date >= since, GovernmentContractAction.action_date < before),
     ).subquery()
-    department_count = int(db.execute(select(func.count(func.distinct(agencies.c.agency))).where(agencies.c.agency != "")).scalar_one() or 0)
-    contract_count_total = contract_count + modification_count
-    total_value = contract_value + action_value
+    c = rows.c
+    contract_count_total, modification_count, awards, actions, vendors, department_count = db.execute(
+        select(func.count(), func.count().filter(c.action),
+               func.sum(c.amount).filter(~c.action), func.sum(c.amount).filter(c.action),
+               func.count(func.distinct(func.nullif(c.vendor, ""))),
+               func.count(func.distinct(func.nullif(c.agency, ""))))
+    ).one()
+    total_value = float(awards or 0) + float(actions or 0)
     return {
         "contract_count": contract_count_total,
         "total_value": _float_or_int(total_value),
-        "active_vendors": len({row[0] for row in [*contract_symbols, *action_symbols] if row[0]}),
+        "active_vendors": vendors,
         "departments": department_count,
         "average_size": _float_or_int(total_value / contract_count_total) if contract_count_total else None,
         "modification_count": modification_count,
@@ -2429,10 +2445,18 @@ def _government_contract_comparison_status(db: Session, *, today: date, period_d
     month_start = _add_months(month_end, -6)
     previous_month_start = _add_months(month_start, -12)
     previous_month_end = _add_months(month_end, -12)
-    current = _government_contract_period_metrics(db, since=month_start, before=month_end)
-    previous = _government_contract_period_metrics(db, since=previous_month_start, before=previous_month_end)
-    current_rows = int(current.get("contract_count") or 0)
-    previous_rows = int(previous.get("contract_count") or 0)
+    # The coverage guard needs only counts, not full vendor and dollar metrics.
+    def count_period(start: date, end: date) -> int:
+        awards = select(func.count()).where(
+            GovernmentContract.award_date >= start, GovernmentContract.award_date < end
+        ).scalar_subquery()
+        actions = select(func.count()).where(
+            GovernmentContractAction.action_date >= start, GovernmentContractAction.action_date < end
+        ).scalar_subquery()
+        return db.execute(select(awards + actions)).scalar_one()
+
+    current_rows = count_period(month_start, month_end)
+    previous_rows = count_period(previous_month_start, previous_month_end)
     coverage_ratio = (current_rows / previous_rows) if previous_rows else None
     latest_contract_date = db.execute(
         select(func.max(GovernmentContract.award_date)).where(GovernmentContract.award_date < today + timedelta(days=1))

@@ -5,9 +5,11 @@ No research document, extracted event, alert or delivery is written here.
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
+import re
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import or_, select
+from sqlalchemy import Text, func, literal_column, or_, select, text
+from sqlalchemy.dialects.postgresql import ARRAY
 
 from app.models import ResearchSourceDocument, Security
 from app.services.direct_feed_store import DirectFeedDocument, DirectFeedRevision, discover, dumps, record_document
@@ -139,15 +141,47 @@ def read_staged_earnings(db, document_id):
     return document, parsed, raw
 
 
+def _release_lookup_available(db):
+    # Optional, separately installed PostgreSQL migration. Remember capability
+    # for this session only. A concurrent build is unusable until validated.
+    if db.get_bind().dialect.name != 'postgresql':
+        return False
+    key = 'walnut_sec_release_hashes_v1'
+    if key not in db.info:
+        db.info[key] = bool(db.scalar(text("""
+            SELECT to_regprocedure('public.walnut_sec_release_hashes_v1(text)') IS NOT NULL
+                AND EXISTS (
+                    SELECT FROM pg_catalog.pg_index
+                    WHERE indexrelid = to_regclass('public.ix_walnut_sec_release_hashes_v1')
+                      AND indrelid = to_regclass('public.direct_feed_documents')
+                      AND indisready AND indisvalid AND indislive
+                )
+        """)))
+    return db.info[key]
+
+
+def _release_candidates(document_id, digest, *, indexed):
+    doc = DirectFeedDocument
+    # Keep the fixed partial-index predicate visible even in a generic plan.
+    query = select(doc.id, doc.parsed_json).where(
+        doc.feed == literal_column("'sec_earnings_release'"), doc.id != document_id,
+        doc.parsed_json.contains('"text_sha256": "' + digest + '"'),
+    )
+    if indexed and re.fullmatch('[0-9a-f]{64}', digest):
+        hashes = func.public.walnut_sec_release_hashes_v1(doc.parsed_json, type_=ARRAY(Text))
+        query = query.where(hashes.contains([digest]))
+    # Keep the global overflow hold ahead of the issuer check.
+    return query.limit(501)
+
+
 def reconcile_staged_earnings(db, document_id, *, security_id):
     document, parsed, _ = read_staged_earnings(db, document_id)
     result = reconcile_research_document(db, parsed, security_id=security_id)
     if parsed['status'] == 'prepared':
         digest = parsed['release']['text_sha256']
-        others = list(db.scalars(select(DirectFeedDocument).where(
-            DirectFeedDocument.feed == 'sec_earnings_release', DirectFeedDocument.id != document.id,
-            DirectFeedDocument.parsed_json.contains('"text_sha256": "' + digest + '"')
-        ).limit(501)))
+        others = db.execute(_release_candidates(
+            document.id, digest, indexed=_release_lookup_available(db)
+        )).all()
         duplicates = [row.id for row in others if json.loads(row.parsed_json).get('cik') == parsed['cik']]
         if len(others) > 500 or duplicates:
             result = {'status': 'held', 'reason': 'duplicate_staged_content',

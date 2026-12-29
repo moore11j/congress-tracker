@@ -3325,7 +3325,7 @@ def _run_profile_overview_prewarm(*, force_refresh: bool = False) -> dict[str, o
         departments_key = ("profiles_departments_overview", None, 365, DEPARTMENTS_OVERVIEW_CACHE_VERSION)
         warm(
             departments_key,
-            lambda: build_departments_overview(db, period_days=365),
+            lambda: build_departments_overview(db, period_days=365, _batch=batch),
         )
     finally:
         db.close()
