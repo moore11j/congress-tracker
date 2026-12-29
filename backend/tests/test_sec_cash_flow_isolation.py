@@ -1,5 +1,5 @@
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import json
 
 import pytest
@@ -39,6 +39,8 @@ def test_each_optional_failure_keeps_every_other_field_and_drops_all_partial_cas
 
 
 def test_selected_core_fetch_returns_verified_metrics_on_supplement_failure(monkeypatch):
+    from test_sec_fundamentals import pin_filing_clock
+    pin_filing_clock(monkeypatch, sec, NOW)
     facts,company,docs=fixture()
     monkeypatch.setenv('STOCK_PRICE_PROVIDER','fmp')
     monkeypatch.setattr(sec,'company_directory',lambda day:{'NVDA':{'cik':issuer.CIK}})
@@ -48,7 +50,7 @@ def test_selected_core_fetch_returns_verified_metrics_on_supplement_failure(monk
     monkeypatch.setattr(DirectSourceClient,'get',fetch)
     actual=sec.fetch_fundamentals('NVDA')
     expected=sec.project_fundamentals(json.dumps(facts).encode(),json.dumps(company).encode(),
-        symbol='NVDA',cik=issuer.CIK,observed_at=datetime.now(timezone.utc))
+        symbol='NVDA',cik=issuer.CIK,observed_at=NOW)
     for key in ('revenue_growth','gross_margin','operating_margin','net_margin','roe','current_ratio'):
         assert actual[key]==expected[key]
     assert 'free_cash_flow' not in actual

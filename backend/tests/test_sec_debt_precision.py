@@ -167,6 +167,8 @@ def test_actual_comcast_original_cache_repeat_and_no_canonical_writes(fixture,mo
     from app.models import FundamentalsCache,Event,InsightsSnapshot
     from app.clients.direct_sources import DirectSourceClient
     from app.services import sec_fundamentals_preparation as prep,sec_directory
+    from test_sec_fundamentals import pin_filing_clock
+    pin_filing_clock(monkeypatch, prep, NOW)
     folder=Path(__file__).parent/'fixtures/sec_debt_precision'
     manifest=json.loads((folder/'manifest.json').read_bytes());responses={}
     for row in manifest['sources']:
