@@ -225,3 +225,37 @@ def test_staged_api_clock_conflict_retains_header_index_evidence(db):
     assert parsed['acceptance_evidence']['submissions_comparison'] == 'conflict'
     assert parsed['acceptance_evidence']['submissions_raw'] == '2026-07-31T00:00:00Z'
     assert db.scalar(select(func.count()).select_from(Event)) == 0
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_release_index_requires_ready_migration_and_caches_per_session(ready):
+    from unittest.mock import Mock
+    from app.services.sec_earnings_store import _release_lookup_available
+
+    db = Mock(info={})
+    db.get_bind.return_value.dialect.name = "sqlite"
+    assert not _release_lookup_available(db)
+    db.scalar.assert_not_called()
+    db.get_bind.return_value.dialect.name = "postgresql"
+    db.scalar.return_value = ready
+    assert _release_lookup_available(db) is ready
+    assert _release_lookup_available(db) is ready
+    db.scalar.assert_called_once()
+    sql = str(db.scalar.call_args.args[0])
+    assert all(x in sql for x in ("indisvalid", "indisready", "indislive", "to_regprocedure", "to_regclass"))
+
+
+@pytest.mark.parametrize("indexed,digest,fast", [
+    (True, "a" * 64, True), (False, "b" * 64, False), (True, "A" * 64, False), (True, "abc", False),
+])
+def test_index_only_prefilters_exact_release_candidates(indexed, digest, fast):
+    from sqlalchemy.dialects.postgresql import dialect
+    from app.services.sec_earnings_store import _release_candidates
+
+    statement = _release_candidates(7, digest, indexed=indexed)
+    sql = str(statement.compile(dialect=dialect(), compile_kwargs={"literal_binds": True}))
+    assert ("public.walnut_sec_release_hashes_v1" in sql) is fast
+    assert ("@> ARRAY[" in sql) is fast
+    assert "feed = 'sec_earnings_release'" in sql and "id != 7" in sql
+    assert "parsed_json LIKE" in sql and "LIMIT 501" in sql and "text_sha256" in sql
+    assert "source_bytes" not in sql and "cik" not in sql

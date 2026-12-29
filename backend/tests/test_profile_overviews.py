@@ -1147,3 +1147,53 @@ def test_batch_rests_only_after_slow_reads_and_caps_rest(monkeypatch):
         assert batch.read(str(i), lambda: pytest.fail("duplicate")) == [1]
     assert rests == [3.0] * 4
     assert clock[0] == 40
+
+
+def test_prewarm_reuses_contract_metrics_only_for_identical_dates():
+    from sqlalchemy import event
+    from app.services.profile_overviews import SummaryBatch, _department_metrics
+
+    with _db() as db:
+        day = date(2026, 12, 1)
+        db.add(GovernmentContract(award_id="Z", dedupe_key="Z", symbol="ABC", recipient_name="Company",
+                                  award_date=day, award_amount=110, awarding_agency="Dept ", source="test"))
+        for i, (symbol, agency, amount) in enumerate([("abc", "Dept", -10), ("XYZ", "  ", 25)]):
+            db.add(GovernmentContractAction(
+                parent_award_id="Z", modification_number=str(i), dedupe_key=f"Z-{i}", symbol=symbol,
+                recipient_name="Company", action_date=day, obligated_amount=amount, awarding_agency=agency, source="test"
+            ))
+        db.commit()
+        queries = []
+        event.listen(db.get_bind(), "before_cursor_execute", lambda conn, cursor, sql, *args: queries.append(sql))
+        batch = SummaryBatch()
+        end = day + timedelta(days=1)
+        result = _department_metrics(db, day, end, batch)
+        assert result == dict(contract_count=3, total_value=125, active_vendors=2, departments=1,
+                              average_size=125 / 3, modification_count=2)
+        result["departments"] = -1
+        assert _department_metrics(db, day, end, batch)["departments"] == 1
+        assert len(queries) == 1
+        assert _department_metrics(db, day - timedelta(days=1), day, batch)["contract_count"] == 0
+        _department_metrics(db, day, end, SummaryBatch())
+        assert len(queries) == 3
+
+
+def test_congress_periods_preserve_missing_members_and_null_side_amounts():
+    from sqlalchemy import event
+
+    with _db() as db:
+        now = datetime.now(timezone.utc) - timedelta(days=1)
+        for i, (age, member, side, value) in enumerate([
+            (0, None, "purchase", 50), (1, "One", "P-Purchase", None), (2, " one ", "other", 10),
+            (366, "Two", "SALE", 30),
+        ]):
+            when = now - timedelta(days=age)
+            db.add(Event(id=100+i, event_type="congress_trade", ts=when, event_date=when, symbol="ABC",
+                         source="test", payload_json="{}", member_name=member, transaction_type=side, amount_min=value))
+        db.commit()
+        queries = []
+        event.listen(db.get_bind(), "before_cursor_execute", lambda conn, cursor, sql, *args: queries.append(sql))
+        summary = congress_overview(db)["summary"]
+        assert [item["value"] for item in summary[:4]] == [3, 50, None, 1]
+        assert [item["previous_value"] for item in summary[:3]] == [1, None, 30]
+        assert len([q for q in queries if "FILTER (WHERE" in q and "FROM events" in q]) == 2
