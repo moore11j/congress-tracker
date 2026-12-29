@@ -2413,3 +2413,45 @@ def test_monitoring_digest_force_can_preview_on_non_trading_day():
 def test_intraday_market_hours_excludes_market_holidays():
     assert is_market_hours(datetime(2026, 7, 3, 17, 0, tzinfo=timezone.utc)) is False
     assert is_market_hours(datetime(2026, 7, 6, 17, 0, tzinfo=timezone.utc)) is True
+
+
+def test_intraday_index_prefilter_preserves_exact_availability_and_limit():
+    from app.services.monitoring_alerts import watchlist_candidate_events
+
+    with _session() as db:
+        watch = _watchlist(db, _user(db, "cutoff@example.com"))
+        cutoff = datetime(2026, 12, 29, 16, tzinfo=timezone.utc)
+        old, new = cutoff - timedelta(days=90), cutoff + timedelta(minutes=2)
+        direct = {"source_availability": {"basis": "direct_publication"}}
+        late = _bare_event(db, ts=new, payload=direct)
+        late.event_date = old
+        legacy = _bare_event(db, ts=old)
+        legacy.event_date = cutoff
+        excluded = _bare_event(db, ts=old, payload=direct)
+        excluded.event_date = new + timedelta(minutes=1)
+        other = _bare_event(db, ts=new + timedelta(minutes=2))
+        other.event_date = old
+        db.commit()
+        options = dict(watchlist_id=watch.id, event_types=("congress_trade",),
+                       since=cutoff, descending=True, use_effective_activity=False)
+        assert watchlist_candidate_events(db, **options, strict_since=False, limit=2) == [late, legacy]
+        assert watchlist_candidate_events(db, **options, strict_since=True) == [late]
+
+
+def test_intraday_loads_only_recent_signal_owners_including_confirmation_only(monkeypatch):
+    from app.services import email_intraday as service
+
+    with _session() as db:
+        inactive = _user(db, "quiet@example.com")
+        active = _user(db, "recent@example.com")
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
+        _confirmation_event(db, inactive, _watchlist(db, inactive), ts=cutoff - timedelta(seconds=1))
+        _confirmation_event(db, active, _watchlist(db, active), ts=cutoff)
+        seen = []
+        monkeypatch.setattr(service, "_user_can_view_institutional_activity",
+                            lambda db, user: seen.append(user.id) or False)
+        rows = service._signal_intraday_candidates(db, since=cutoff, limit=10)
+        assert seen == [active.id] and [r.user.id for r in rows] == [active.id]
+        seen.clear()
+        assert service._signal_intraday_candidates(db, since=cutoff, limit=10, custom_price_only=True) == []
+        assert seen == []

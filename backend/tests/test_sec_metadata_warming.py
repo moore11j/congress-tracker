@@ -139,3 +139,18 @@ def test_absent_directory_prepares_explicit_filing_coverage_but_denial_does_not(
     result = job.run()
     assert seen == expected and result['status'] == 'partial'
     assert result['results'][0]['status'] == 'unavailable'
+
+
+@pytest.mark.parametrize('reason,expected', [
+    ('symbol_absent_from_sec_directory', 0), ('sec_source_unavailable', 1),
+])
+def test_only_confirmed_sec_directory_absence_is_coverage(factory, monkeypatch, reason, expected):
+    monkeypatch.setenv('SEC_FILINGS_WARMING_ENABLED', '1')
+    def missing(symbol):
+        raise DirectSourceError('symbol_absent_from_sec_directory')
+    monkeypatch.setattr(sec_directory, 'symbol_metadata', missing)
+    monkeypatch.setattr('app.services.sec_company_filings.get_company_filings',
+                        lambda **kw: {'status': 'unavailable', 'reason': reason})
+    result = job.run()
+    assert result['status'] == 'partial'
+    assert job.exit_code(result) == expected

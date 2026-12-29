@@ -326,6 +326,14 @@ def watchlist_candidate_events(
             Event.id.desc() if descending else Event.id.asc(),
         )
     )
+    if not discovery_window and not use_effective_activity:
+        # Exact availability chooses one of these timestamps from the JSON
+        # basis. Both branches have indexes. Restrict the expensive payload
+        # checks to their union, keeping the exact cutoff above before LIMIT.
+        query = query.where(or_(
+            Event.ts >= since,
+            func.coalesce(Event.event_date, Event.ts) >= since,
+        ))
     if limit is not None:
         query = query.limit(max(int(limit), 1))
     rows = db.execute(query).scalars().all()
