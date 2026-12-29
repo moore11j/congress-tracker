@@ -3282,17 +3282,6 @@ export type StrategySchedulerStatus = {
   } | null;
 };
 
-export type StrategySubscription = {
-  id: number;
-  strategyId: number;
-  isActive: boolean;
-  emailEnabled: boolean;
-  deliveryMode: "realtime" | "daily" | string;
-  eventTypes: string[];
-  createdAt?: string | null;
-  updatedAt?: string | null;
-};
-
 export type StrategyEventDeliveryPayload = {
   id: number;
   strategySlug: string;
@@ -3369,35 +3358,6 @@ export async function getStrategy(
       source: "StrategyDetail",
     },
   );
-}
-
-export async function getStrategySubscription(slug: string): Promise<{ subscription: StrategySubscription | null }> {
-  return fetchJson<{ subscription: StrategySubscription | null }>(
-    buildApiUrl(`/api/strategies/${encodeURIComponent(slug)}/subscription`),
-    { cache: "no-store", source: "StrategyFollow" },
-  );
-}
-
-export async function updateStrategySubscription(
-  slug: string,
-  payload: { email_enabled: boolean; delivery_mode: "daily"; event_types: string[] },
-): Promise<{ subscription: StrategySubscription }> {
-  return fetchJson<{ subscription: StrategySubscription }>(
-    buildApiUrl(`/api/strategies/${encodeURIComponent(slug)}/subscription`),
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      source: "StrategyFollow",
-    },
-  );
-}
-
-export async function deleteStrategySubscription(slug: string): Promise<void> {
-  return fetchNoContent(buildApiUrl(`/api/strategies/${encodeURIComponent(slug)}/subscription`), {
-    method: "DELETE",
-    source: "StrategyFollow",
-  });
 }
 
 export async function getAdminStrategies(params?: {
@@ -4436,57 +4396,6 @@ export type TickerValuationSection = TickerValuationMetrics & {
   forwardPEG?: number | null;
   expectedEpsGrowthRatePercent?: number | null;
   valuation_metrics?: TickerValuationMetrics;
-};
-
-export type TickerValuationCashFlowPoint = {
-  year: string;
-  actualCashFlow?: number | null;
-  discountedCashFlow?: number | null;
-};
-
-export type TickerValuationAssumption = {
-  label: string;
-  value: number;
-  key?: string;
-};
-
-export type TickerValuationMethodSignal = {
-  method: string;
-  signal: string;
-};
-
-export type TickerValuationResponse = {
-  symbol: string;
-  status: "ok" | "partial" | "unavailable" | string;
-  message?: string | null;
-  dcf: {
-    symbol?: string | null;
-    fairValue?: number | null;
-    modelValue?: number | null;
-    dcfValue?: number | null;
-    multiplesValue?: number | null;
-    sectorMultiple?: number | null;
-    valuationAnchor?: number | null;
-    anchorWeight?: number | null;
-    bearValue?: number | null;
-    bullValue?: number | null;
-    currentPrice?: number | null;
-    upsideDownsidePct?: number | null;
-    judgment?: string | null;
-    method?: string | null;
-    rangeSource?: string | null;
-    cashFlows?: TickerValuationCashFlowPoint[];
-    assumptions?: TickerValuationAssumption[];
-    methodSignals?: TickerValuationMethodSignal[];
-  };
-  consensus?: {
-    targetConsensus?: number | null;
-    targetHigh?: number | null;
-    targetLow?: number | null;
-    targetMedian?: number | null;
-    status?: "ok" | "unavailable" | string;
-  } | null;
-  updatedAt?: string | null;
 };
 
 export type TickerAnalystConsensusAccess = {
@@ -5899,43 +5808,6 @@ export async function getPublicActivity(params: { tape: "congress" | "insider"; 
     source: "PublicDisclosurePreview", requestSource: "ssr",
   });
   return normalizeEventsResponse(payload, params.recent_days ?? 365);
-}
-
-export type SignalMixerConfig = {
-  trigger: "insider" | "congress";
-  confirmation: "insider" | "congress" | "government_contract" | "analyst_upgrade";
-  window_days: number;
-  minimum_buyers: number;
-  above_sma50: boolean;
-  start_date: string;
-  end_date: string;
-  fee_bps: number;
-  slippage_bps: number;
-};
-export type SignalMixerResult = {
-  methodology_version: string;
-  outcomes_as_of?: string;
-  config: SignalMixerConfig;
-  matched_setups: number;
-  diagnostics: Record<string, number>;
-  assumptions: string[];
-  horizons: Array<{
-    days: number;
-    sample_size: number;
-    positive_return_rate_pct: number | null;
-    beat_spy_rate_pct: number | null;
-    median_net_return_pct: number | null;
-    median_excess_return_pct: number | null;
-    worst_return_pct: number | null;
-    loss_count: number;
-    exclusions: Record<string, number>;
-    examples: Array<{ symbol: string; signal_date: string; trigger_id: string; confirmation_id: string; confirmation_date: string; entry_date: string; exit_date: string; net_return_pct: number; spy_return_pct: number; excess_return_pct: number }>;
-  }>;
-};
-export function runSignalMixer(payload: SignalMixerConfig): Promise<SignalMixerResult> {
-  return fetchJson<SignalMixerResult>(buildApiUrl("/api/backtests/signal-mixer"), {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-  });
 }
 
 export async function getEvents(params: QueryParamsWithRequestOptions & { tape?: string }): Promise<EventsResponse> {
@@ -8359,23 +8231,6 @@ export async function getTickerFinancials(
       next: { revalidate: 0 },
       signal,
       source: params?.source ?? "TickerPage",
-    }),
-  );
-}
-
-export async function getTickerValuation(
-  symbol: string,
-  params?: { authToken?: string | null; signal?: AbortSignal; source?: string },
-): Promise<TickerValuationResponse> {
-  const url = buildApiUrl(`/api/tickers/${tickerPathSymbol(symbol)}/valuation`);
-  return clientCachedJson<TickerValuationResponse>(
-    `ticker-valuation:${url}`,
-    params?.signal,
-    (signal) => fetchPublicJson<TickerValuationResponse>(url, {
-      cache: "no-store",
-      next: { revalidate: 0 },
-      signal,
-      source: params?.source ?? "TickerValuationTab",
     }),
   );
 }

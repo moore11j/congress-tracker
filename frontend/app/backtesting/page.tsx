@@ -102,7 +102,7 @@ function fallbackPresets() {
 
 export default async function BacktestingPage({ searchParams }: Props) {
   const sp = (await searchParams) ?? {};
-  if (one(sp.strategy) === "mixer") redirect("/signal-mixer");
+  if (one(sp.strategy) === "mixer") redirect("/backtesting");
   const returnTo = buildReturnTo("/backtesting", sp);
   const authState = await requirePageAuthState(returnTo);
   const authToken = authState.token;

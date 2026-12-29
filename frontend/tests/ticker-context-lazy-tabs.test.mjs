@@ -42,10 +42,10 @@ test("ticker context starts on overview and loads heavy tabs only after tab acti
   assert.match(macroEffect, /getTickerMacroPositioning\(symbol/);
   assert.ok(macroEffect.indexOf('if (activeTab !== "macro")') < macroEffect.indexOf("getTickerMacroPositioning(symbol"));
 
-  const consensusEffect = effectBlockStartingWith('if (activeTab !== "consensus")');
+  const consensusEffect = effectBlockStartingWith('if (activeTab !== "overview" || !analystsOpen)');
   assert.match(consensusEffect, /return;/);
   assert.match(consensusEffect, /getTickerAnalystConsensus\(symbol/);
-  assert.ok(consensusEffect.indexOf('if (activeTab !== "consensus")') < consensusEffect.indexOf("getTickerAnalystConsensus(symbol"));
+  assert.ok(consensusEffect.indexOf('if (activeTab !== "overview" || !analystsOpen)') < consensusEffect.indexOf("getTickerAnalystConsensus(symbol"));
 
   const pressEffect = effectBlockStartingWith('getTickerPressReleases(symbol');
   assert.match(pressEffect, /if \(activeTab !== "events"\)/);
@@ -115,17 +115,18 @@ test("ownership tab is a pro lazy tab", () => {
   assert.match(panel, /strokeDasharray="6 5"/);
 });
 
-test("analyst consensus tab is lazy and shows free summary with premium detail gate", () => {
+test("analyst disclosure on Overview is lazy and shows free summary with premium detail gate", () => {
   const api = read("lib/api.ts");
   const panel = read("components/ticker/TickerAnalystConsensusTab.tsx");
 
-  assert.match(card, /key: "consensus", label: "Analysts"/);
+  assert.doesNotMatch(card, /key: "consensus"/);
+  assert.match(card, /aria-expanded=\{analystsOpen\} aria-controls="analyst-summary"/);
   assert.match(card, /onClick=\{\(\) => selectTab\(key\)\}/);
   assert.match(card, /<TickerAnalystConsensusTab data=\{analystConsensus\} symbol=\{symbol\} \/>/);
   assert.match(api, /export async function getTickerAnalystConsensus/);
   assert.match(api, /\/api\/tickers\/\$\{tickerPathSymbol\(symbol\)\}\/consensus/);
-  assert.match(panel, /Current analyst summary for \{symbol\} is not available yet/);
-  assert.match(panel, /const LOADING_LABEL = "Loading"/);
+  assert.match(panel, /Current analyst updates are unavailable for \$\{symbol\}/);
+  assert.match(card, /loadingAnalystConsensus \|\| !analystConsensus[\s\S]*?<TickerAnalystConsensusSkeleton/);
   assert.match(panel, /snapshot\?\.recommendationDistribution\?\.total/);
   assert.doesNotMatch(panel, /Backfill|backfill|backfilling/);
   assert.match(panel, /Free users get the current summary/);

@@ -6,7 +6,6 @@ import test from "node:test";
 const root = process.cwd();
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), "utf8");
 
-const redditPage = read("app/reddit/stock-research/page.tsx");
 const middleware = read("middleware.ts");
 const sitemap = read("public/sitemap.xml");
 const comparePage = read("app/compare/[left]/[right]/page.tsx");
@@ -16,27 +15,11 @@ const watchlistQuickAdd = read("components/campaign/WatchlistQuickAddButton.tsx"
 const generatedBriefPage = read("components/research/GeneratedResearchBriefPage.tsx");
 const loginPanel = read("components/auth/LoginRegisterPanel.tsx");
 
-test("reddit stock research landing page is separate, noindex and self-canonical", () => {
-  assert.match(redditPage, /const pagePath = "\/reddit\/stock-research"/);
-  assert.match(redditPage, /marketingPageMetadata\(pagePath/);
-  assert.match(redditPage, /index: false,\s*follow: true/s);
-  assert.match(redditPage, /Before you buy any stock, run it through Walnut\./);
-  assert.match(redditPage, /Research Your First Stock Free/);
-  assert.match(redditPage, /referring_landing_page: pagePath/);
-  assert.match(middleware, /"\/reddit\/stock-research"/);
-  assert.doesNotMatch(sitemap, /\/reddit\/stock-research/);
-});
-
-test("reddit landing page records required campaign events", () => {
-  for (const eventName of [
-    "reddit_landing_view",
-    "reddit_landing_primary_cta_click",
-    "reddit_landing_secondary_cta_click",
-    "reddit_signup_start",
-    "reddit_ticker_search_start",
-  ]) {
-    assert.match(redditPage + read("components/campaign/RedditTickerSearchForm.tsx"), new RegExp(eventName));
-  }
+test("retired campaign has no standalone page, search form or sitemap entry", () => {
+  assert.equal(fs.existsSync(path.join(root, "app/reddit/stock-research/page.tsx")), false);
+  assert.equal(fs.existsSync(path.join(root, "components/campaign/RedditTickerSearchForm.tsx")), false);
+  assert.ok(middleware.includes("/reddit/stock-research"));
+  assert.equal(sitemap.includes("/reddit/stock-research"), false);
 });
 
 test("compare pages render contextual CTA with return path and attribution", () => {

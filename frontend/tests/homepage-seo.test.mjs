@@ -104,3 +104,16 @@ test("reserved ticker placeholders stop before any public API call", async () =>
     assert.notEqual(response.status, 404);
   }
 });
+
+test("retired Reddit campaign sends bookmarks to the public home with only campaign parameters", async () => {
+  const { middleware } = load("middleware.ts");
+  const { NextRequest } = require("next/server");
+  for (const host of ["walnutmarkets.com", "app.walnutmarkets.com", "www.walnutmarkets.com"]) {
+    for (const path of ["/reddit/stock-research", "/reddit/stock-research/"]) {
+      const query = "?utm_source=reddit&utm_campaign=old%20ad&return_to=https://example.org&token=unwanted";
+      const response = await middleware(new NextRequest(`https://${host}${path}${query}`, { headers: { host } }));
+      assert.equal(response.status, 308);
+      assert.equal(response.headers.get("location"), "https://walnutmarkets.com/?utm_source=reddit&utm_campaign=old+ad");
+    }
+  }
+});

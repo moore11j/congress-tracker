@@ -158,18 +158,10 @@ test("Company developments lock renders the common CTA without premium findings"
   provider = { data: null, disabled: false, failed: false, retry() {} };
 });
 
-test("Your Research has a Premium CTA and preserves disabled-feature behavior", () => {
-  const { TickerResearchMemoryCard } = load("components/ticker/TickerResearchMemoryCard.tsx");
-  researchAccess = { status: "locked", retry() {} };
-  assert.match(render(TickerResearchMemoryCard, { symbol: "MU" }), /Your Research/);
-  assert.match(render(TickerResearchMemoryCard, { symbol: "MU" }), /Unlock with Premium/);
-  const previous = process.env.NEXT_PUBLIC_RESEARCH_MEMORY_ENABLED;
-  process.env.NEXT_PUBLIC_RESEARCH_MEMORY_ENABLED = "false";
-  assert.equal(render(TickerResearchMemoryCard, { symbol: "MU" }), "");
-  if (previous === undefined) delete process.env.NEXT_PUBLIC_RESEARCH_MEMORY_ENABLED;
-  else process.env.NEXT_PUBLIC_RESEARCH_MEMORY_ENABLED = previous;
-  researchAccess = { status: "allowed", retry() {} };
-  assert.doesNotMatch(render(TickerResearchMemoryCard, { symbol: "MU" }), /Unlock with Premium/);
+test("ticker overview no longer promotes private research or Signal Mixer", () => {
+  const page = fs.readFileSync("app/ticker/[symbol]/page.tsx", "utf8");
+  assert.doesNotMatch(page, /TickerResearchMemoryCard|signal-mixer/);
+  assert.match(page, /TickerFundamentalsSnapshot/);
 });
 
 test("access uncertainty shows a retry or loading state, not paid contents", () => {

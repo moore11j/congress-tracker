@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useId, useState } from "react";
 import { ResearchCoverage } from "@/components/research-memory/ResearchCoverage";
 import { researchSourceHref } from "@/lib/researchEvidence";
@@ -60,7 +59,7 @@ export function TickerOperationalIntelligenceCard({ symbol }: { symbol: string }
   if (access.status !== "allowed") return <section className="mt-6 border-t border-white/10 pt-5" aria-label="Company developments"><ResearchMemoryAccessNotice {...access} title="Company developments" body="Unlock source-grounded catalysts, risks, opportunities, and what to watch next from news, press releases, and earnings calls with Premium." /></section>;
   if (disabled) return null;
   return <section className="mt-6 border-t border-white/10 pt-5" aria-label="Company developments">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold text-white">Company developments</h2><p className="mt-1 text-sm text-slate-300">The business behind the ticker</p></div><Link href={`/monitoring/research?ticker=${encodeURIComponent(symbol)}`} className="rounded-lg border border-emerald-300/25 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-300/10">Build a thesis →</Link></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold text-white">Company developments</h2><p className="mt-1 text-sm text-slate-300">The business behind the ticker</p></div></div>
     <p className="mt-2 text-sm leading-6 text-slate-400">Source-grounded company developments from news, official releases, and enabled earnings-call coverage.</p>
     {data?.coverage ? <div className="mt-4"><ResearchCoverage items={data.coverage} compact /></div> : null}
     <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs leading-5 text-slate-400"><p>Recent evidence · past {data?.lookback_days ?? 120} days.</p><details><summary className="cursor-pointer rounded py-1 text-slate-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300">Coverage notes</summary><p className="max-w-3xl pb-2">News and press-release analysis uses provider excerpts, which may omit details from the full source. Releases may describe the company or its partners. Coverage describes what has been checked; an empty section does not mean the business has no risks.</p></details></div>

@@ -5,6 +5,7 @@ import { UpgradeImpression, UpgradeLink } from "@/components/billing/UpgradeLink
 import type { MutableRefObject, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { trackPanel, type PanelResult } from "@/lib/navigationTrial";
 import {
   getEvents,
   getTickerAnalystConsensus,
@@ -14,7 +15,6 @@ import {
   getTickerOwnership,
   getTickerPressReleases,
   getTickerSecFilings,
-  getTickerValuation,
   type EventItem,
   type InsightsNewsResponse,
   type MacroPositioningDriver,
@@ -25,7 +25,6 @@ import {
   type TickerAnalystConsensusResponse,
   type TickerFinancialsResponse,
   type TickerOwnershipResponse,
-  type TickerValuationResponse,
   type TickerValuationMetrics,
   type TickerValuationSection,
   type PublicResearchBriefCard,
@@ -38,7 +37,6 @@ import { HorizontalScrollIndicators, useHorizontalScrollAffordance } from "@/com
 import { TickerFinancialsPanel, TickerFinancialsSkeleton } from "@/components/ticker/TickerFinancialsPanel";
 import { TickerOwnershipPanel, TickerOwnershipSkeleton } from "@/components/ticker/TickerOwnershipPanel";
 import { TickerAnalystConsensusSkeleton, TickerAnalystConsensusTab } from "@/components/ticker/TickerAnalystConsensusTab";
-import { TickerValuationSkeleton, TickerValuationTab } from "@/components/ticker/TickerValuationTab";
 import { TickerOperationalIntelligenceCard } from "@/components/ticker/TickerOperationalIntelligenceCard";
 import { TickerOperationalIntelligenceProvider } from "@/components/ticker/TickerOperationalIntelligenceProvider";
 import { ResearchMemoryAccessProvider } from "@/components/research-memory/ResearchMemoryAccess";
@@ -58,25 +56,28 @@ type Props = {
   className?: string;
 };
 
-type ContextTab = "chart" | "congress" | "insiders" | "signals" | "contracts" | "overview" | "news" | "financials" | "ownership" | "events" | "macro" | "valuation" | "consensus" | "research";
+type ContextTab = "chart" | "congress" | "insiders" | "signals" | "contracts" | "overview" | "news" | "financials" | "ownership" | "events" | "macro" | "research";
 
-const CONTEXT_TABS: { key: ContextTab; label: string }[] = [
+const PRIMARY_TABS: { key: ContextTab; label: string }[] = [
   { key: "overview", label: "Overview" },
   { key: "chart", label: "Chart" },
-  { key: "news", label: "News" },
-  { key: "events", label: "Events/Filings" },
   { key: "financials", label: "Financials" },
+  { key: "events", label: "Filings" },
   { key: "ownership", label: "Ownership" },
-  { key: "congress", label: "Congress" },
   { key: "insiders", label: "Insider" },
+  { key: "congress", label: "Congress" },
   { key: "contracts", label: "Government contracts" },
-  { key: "signals", label: "Signals" },
-  { key: "macro", label: "Macro Positioning" },
-  { key: "valuation", label: "Valuations" },
-  { key: "consensus", label: "Analysts" },
-  { key: "research", label: "Research" },
 ];
+const MORE_TABS: { key: ContextTab; label: string }[] = [
+  { key: "news", label: "News" },
+  { key: "signals", label: "Signals" },
+  { key: "research", label: "Research" },
+  { key: "macro", label: "Macro Positioning" },
+];
+const CONTEXT_TABS = [...PRIMARY_TABS, ...MORE_TABS];
 const ACTIVITY_TAB_ALIASES: Record<string, ContextTab> = {
+  valuation: "financials", valuations: "financials",
+  consensus: "overview", analysts: "overview",
   "filings": "events",
   "congress-activity": "congress", "top-congress-traders": "congress",
   "insider-activity": "insiders", "top-insiders": "insiders",
@@ -84,7 +85,7 @@ const ACTIVITY_TAB_ALIASES: Record<string, ContextTab> = {
   "government-contracts-activity": "contracts",
 };
 
-const TAB_CLASS = "relative flex h-12 shrink-0 items-center px-5 text-sm font-semibold transition";
+const TAB_CLASS = "relative flex h-12 shrink-0 items-center px-3 text-sm font-semibold transition";
 const NEWS_UNAVAILABLE_MESSAGE = "News is temporarily unavailable.";
 const PRESS_UNAVAILABLE_MESSAGE = "Press releases are temporarily unavailable.";
 const FILINGS_UNAVAILABLE_MESSAGE = "Filings are temporarily unavailable.";
@@ -102,7 +103,6 @@ const EVENTS_EMPTY_MESSAGE = "No recent press releases or disclosure activity fo
 const TICKER_NEWS_PANEL_SOURCE = "TickerNewsPanel";
 const TICKER_FINANCIALS_PANEL_SOURCE = "TickerFinancialsPanel";
 const TICKER_OWNERSHIP_PANEL_SOURCE = "TickerOwnershipPanel";
-const TICKER_VALUATION_PANEL_SOURCE = "TickerValuationTab";
 const TICKER_PRESS_PANEL_SOURCE = "TickerPressPanel";
 const TICKER_FILINGS_PANEL_SOURCE = "TickerFilingsPanel";
 const TICKER_DISCLOSURE_PANEL_SOURCE = "TickerDisclosurePanel";
@@ -123,7 +123,6 @@ const FINANCIALS_REQUEST_TIMEOUT_MS = 15000;
 const OWNERSHIP_REQUEST_TIMEOUT_MS = 12000;
 const SEC_REQUEST_TIMEOUT_MS = 12000;
 const MACRO_REQUEST_TIMEOUT_MS = 12000;
-const VALUATION_REQUEST_TIMEOUT_MS = 15000;
 const ANALYST_CONSENSUS_REQUEST_TIMEOUT_MS = 12000;
 const SEC_FORM_TITLES: Record<string, string> = {
   "3": "Initial Statement of Beneficial Ownership",
@@ -567,6 +566,9 @@ export function TickerContextCard(props: Props) {
 
 function TickerContextContents({ symbol, overview, chart, congressActivity, insiderActivity, signalActivity, institutionalActivity, contractsActivity, mobileQuote, canViewOwnership = false, researchItems = [], className }: Props) {
   const [activeTab, setActiveTab] = useState<ContextTab>("overview");
+  const [analystsOpen, setAnalystsOpen] = useState(false);
+  const pendingSelection = useRef<string | null>(null);
+  const secondary = MORE_TABS.find((item) => item.key === activeTab);
   const [chartVisited, setChartVisited] = useState(false);
   const { scrollRef, canScrollLeft, canScrollRight, updateScrollState, scrollByPage } =
     useHorizontalScrollAffordance<HTMLDivElement>();
@@ -574,6 +576,8 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
   useEffect(() => {
     const selectLinkedTab = () => {
       const hash = window.location.hash.slice(1);
+      pendingSelection.current = null;
+      setAnalystsOpen(hash === "consensus" || hash === "analysts");
       const tab = ACTIVITY_TAB_ALIASES[hash] ?? hash;
       if (CONTEXT_TABS.some((item) => item.key === tab)) {
         setActiveTab(tab as ContextTab);
@@ -611,12 +615,16 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     const hash = window.location.hash.slice(1);
     if (!ACTIVITY_TAB_ALIASES[hash]) return;
     const frame = window.requestAnimationFrame(() => {
-      document.getElementById(hash)?.scrollIntoView({ block: "start" });
+      document.getElementById(hash === "analysts" ? "consensus" : hash)?.scrollIntoView({ block: "start" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeTab]);
+  }, [activeTab, analystsOpen]);
 
   function selectTab(tab: ContextTab) {
+    if (activeTab === tab && !analystsOpen) return;
+    pendingSelection.current = tab;
+    trackPanel(tab, "selected");
+    setAnalystsOpen(false);
     setActiveTab(tab);
     if (tab === "chart") setChartVisited(true);
     window.history.pushState(null, "", `#${tab}`);
@@ -640,8 +648,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
   const [loadingOwnership, setLoadingOwnership] = useState(false);
   const [macroPositioning, setMacroPositioning] = useState<MacroPositioningResponse | null>(null);
   const [loadingMacroPositioning, setLoadingMacroPositioning] = useState(false);
-  const [valuation, setValuation] = useState<TickerValuationResponse | null>(null);
-  const [loadingValuation, setLoadingValuation] = useState(false);
   const [analystConsensus, setAnalystConsensus] = useState<TickerAnalystConsensusResponse | null>(null);
   const [loadingAnalystConsensus, setLoadingAnalystConsensus] = useState(false);
 
@@ -652,7 +658,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
   const financialsAbortRef = useRef<AbortController | null>(null);
   const ownershipAbortRef = useRef<AbortController | null>(null);
   const macroAbortRef = useRef<AbortController | null>(null);
-  const valuationAbortRef = useRef<AbortController | null>(null);
   const analystConsensusAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -663,7 +668,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     abortRequest(financialsAbortRef);
     abortRequest(ownershipAbortRef);
     abortRequest(macroAbortRef);
-    abortRequest(valuationAbortRef);
     abortRequest(analystConsensusAbortRef);
     setNewsPages([]);
     setPressPages([]);
@@ -673,7 +677,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     setFinancials(null);
     setOwnership(null);
     setMacroPositioning(null);
-    setValuation(null);
     setAnalystConsensus(null);
     setLoadingNews(false);
     setLoadingPress(false);
@@ -682,7 +685,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     setLoadingFinancials(false);
     setLoadingOwnership(false);
     setLoadingMacroPositioning(false);
-    setLoadingValuation(false);
     setLoadingAnalystConsensus(false);
   }, [symbol]);
 
@@ -875,74 +877,7 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
   }, [activeTab, macroPositioning, symbol]);
 
   useEffect(() => {
-    if (activeTab !== "valuation") {
-      abortRequest(valuationAbortRef);
-      setLoadingValuation(false);
-      return;
-    }
-    if (valuation) {
-      setLoadingValuation(false);
-      return;
-    }
-    if (valuationAbortRef.current) return;
-
-    const controller = new AbortController();
-    abortRequest(valuationAbortRef);
-    valuationAbortRef.current = controller;
-    const timeoutGuard = startRequestTimeout(controller, VALUATION_REQUEST_TIMEOUT_MS);
-    setLoadingValuation(true);
-
-    getTickerValuation(symbol, { signal: controller.signal, source: TICKER_VALUATION_PANEL_SOURCE })
-      .then((response) => {
-        if (!controller.signal.aborted) setValuation(response);
-      })
-      .catch((error) => {
-        if (timeoutGuard.timedOut || !isAbortError(error)) {
-          setValuation({
-            symbol,
-            status: "unavailable",
-            message: "Valuation inputs are not available for this ticker yet.",
-            dcf: {
-              fairValue: null,
-              bearValue: null,
-              bullValue: null,
-              currentPrice: null,
-              upsideDownsidePct: null,
-              judgment: "Unavailable",
-              method: "Custom DCF Advanced",
-              rangeSource: "unavailable",
-              cashFlows: [],
-              assumptions: [],
-              methodSignals: [],
-            },
-            consensus: {
-              targetConsensus: null,
-              targetHigh: null,
-              targetLow: null,
-              targetMedian: null,
-              status: "unavailable",
-            },
-            updatedAt: new Date().toISOString(),
-          });
-        }
-      })
-      .finally(() => {
-        timeoutGuard.clear();
-        if (valuationAbortRef.current === controller) {
-          valuationAbortRef.current = null;
-          setLoadingValuation(false);
-        }
-      });
-
-    return () => {
-      timeoutGuard.clear();
-      controller.abort();
-      if (valuationAbortRef.current === controller) valuationAbortRef.current = null;
-    };
-  }, [activeTab, symbol, valuation]);
-
-  useEffect(() => {
-    if (activeTab !== "consensus") {
+    if (activeTab !== "overview" || !analystsOpen) {
       abortRequest(analystConsensusAbortRef);
       setLoadingAnalystConsensus(false);
       return;
@@ -964,7 +899,7 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
         if (!controller.signal.aborted) setAnalystConsensus(response);
       })
       .catch((error) => {
-        if (!controller.signal.aborted) {
+        if (timeoutGuard.timedOut || !controller.signal.aborted) {
           console.error("[ticker-analyst-consensus] fetch failed", error);
           setAnalystConsensus({
             symbol,
@@ -988,7 +923,7 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
       controller.abort();
       if (analystConsensusAbortRef.current === controller) analystConsensusAbortRef.current = null;
     };
-  }, [activeTab, analystConsensus, symbol]);
+  }, [activeTab, analystsOpen, analystConsensus, symbol]);
 
   useEffect(() => {
     if (activeTab !== "events") {
@@ -1255,54 +1190,124 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
   const macroContext = macroPositioning ? macroPositioningContext(macroDrivers, symbol) : null;
   const macroState = macroPositioning?.overall ?? macroPositioning?.overall_state ?? "neutral";
 
+  // Only attribute results to explicit selections. Shared server-rendered slots
+  // confirm display of the panel, not data coverage inside the child.
+  function panelResult(): PanelResult | null {
+    if (analystsOpen) return !analystConsensus ? null : analystConsensus.currentSnapshot ? "available" : "unavailable";
+    switch (activeTab) {
+      case "ownership":
+        if (!canViewOwnership || ownership?.locked || ownership?.status === "pro_locked") return "locked";
+        if (!ownership) return null;
+        return ownership.status === "unavailable" ? "unavailable" : ownership.latest || ownership.holders?.length || ownership.history?.length ? "available" : "empty";
+      case "macro":
+        if (!macroPositioning) return null;
+        if (macroPositioning.locked || macroPositioning.status === "locked") return "locked";
+        return macroPositioning.status === "unavailable" || macroPositioning.active === false ? "unavailable" : macroDrivers.length ? "available" : "empty";
+      case "financials":
+        if (!financials) return null;
+        return financials.status === "unavailable" ? "unavailable" : financials.status === "no_data" ? "empty" : "available";
+      case "events":
+        if (!eventsSettled) return null;
+        if (!allEventsSourcesEmpty) return "available";
+        return [pressResponse?.status, secResponse?.status, eventsStatus].includes("unavailable") ? "unavailable" : "empty";
+      case "news":
+        if (!newsResponse) return null;
+        return newsItems.length ? "available" : newsResponse.status === "unavailable" ? "unavailable" : "empty";
+      case "research": return researchItems.length ? "available" : "empty";
+      default: return "shown";
+    }
+  }
+  const result = panelResult();
+  const panel = analystsOpen ? "analysts" : activeTab;
+  useEffect(() => {
+    if (pendingSelection.current !== panel || !result) return;
+    pendingSelection.current = null;
+    trackPanel(panel, result);
+  }, [panel, result]);
+
   return (
     <section id="ticker-research-panels" className={`${cardClassName} scroll-mt-24 min-w-0 max-w-full overflow-hidden !rounded-lg !p-0 ${className ?? ""} xl:flex xl:min-h-0 xl:flex-col`}>
-      <div className="relative border-b border-white/10 bg-slate-950/55">
-        <div
-          id="ticker-tab-strip"
-          ref={scrollRef}
-          onScroll={updateScrollState}
-          className="mx-9 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          <div className="flex min-w-max" role="tablist" aria-label="Ticker research sections">
-            {CONTEXT_TABS.map(({ key, label }, index) => (
-              <button
-                key={key}
-                id={`ticker-tab-${key}`}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === key}
-                aria-controls={`ticker-panel-${key}`}
-                tabIndex={activeTab === key ? 0 : -1}
-                onClick={() => selectTab(key)}
-                onKeyDown={(event) => {
-                  const next = event.key === "ArrowRight" ? (index + 1) % CONTEXT_TABS.length
-                    : event.key === "ArrowLeft" ? (index - 1 + CONTEXT_TABS.length) % CONTEXT_TABS.length
-                    : event.key === "Home" ? 0 : event.key === "End" ? CONTEXT_TABS.length - 1 : null;
-                  if (next === null) return;
-                  event.preventDefault();
-                  document.getElementById(`ticker-tab-${CONTEXT_TABS[next].key}`)?.focus();
-                }}
-                className={`${TAB_CLASS} focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-amber-300 ${activeTab === key ? "text-amber-300 after:absolute after:bottom-0 after:left-5 after:right-5 after:h-0.5 after:bg-amber-300" : "text-slate-300 hover:bg-white/5 hover:text-white"}`}
-              >
-                {label}
-              </button>
-            ))}
+      <div className="flex items-stretch border-b border-white/10 bg-slate-950/55">
+        <div className="relative min-w-0 flex-1">
+          <div
+            id="ticker-tab-strip"
+            ref={scrollRef}
+            onScroll={updateScrollState}
+            className="mx-9 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <div className="flex min-w-max" role="tablist" aria-label="Ticker research sections">
+              {PRIMARY_TABS.map(({ key, label }, index) => (
+                <button
+                  key={key}
+                  id={`ticker-tab-${key}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === key}
+                  aria-controls={`ticker-panel-${key}`}
+                  tabIndex={activeTab === key || (secondary && index === 0) ? 0 : -1}
+                  onClick={() => selectTab(key)}
+                  onKeyDown={(event) => {
+                    const next = event.key === "ArrowRight" ? (index + 1) % PRIMARY_TABS.length
+                      : event.key === "ArrowLeft" ? (index - 1 + PRIMARY_TABS.length) % PRIMARY_TABS.length
+                      : event.key === "Home" ? 0 : event.key === "End" ? PRIMARY_TABS.length - 1 : null;
+                    if (next === null) return;
+                    event.preventDefault();
+                    document.getElementById(`ticker-tab-${PRIMARY_TABS[next].key}`)?.focus();
+                  }}
+                  className={`${TAB_CLASS} focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-amber-300 ${activeTab === key ? "text-amber-300 after:absolute after:bottom-0 after:left-5 after:right-5 after:h-0.5 after:bg-amber-300" : "text-slate-300 hover:bg-white/5 hover:text-white"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
+          <HorizontalScrollIndicators
+            canScrollLeft={canScrollLeft}
+            canScrollRight={canScrollRight}
+            onScrollLeft={() => scrollByPage(-1)}
+            onScrollRight={() => scrollByPage(1)}
+            ariaControls="ticker-tab-strip"
+            className=""
+          />
         </div>
-        <HorizontalScrollIndicators
-          canScrollLeft={canScrollLeft}
-          canScrollRight={canScrollRight}
-          onScrollLeft={() => scrollByPage(-1)}
-          onScrollRight={() => scrollByPage(1)}
-          ariaControls="ticker-tab-strip"
-          className=""
-        />
+        <label className={`relative flex shrink-0 items-center gap-2 border-l border-white/10 px-3 text-sm font-semibold hover:bg-white/5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-amber-300 ${secondary ? "text-amber-300" : "text-slate-300"}`}>
+          <span aria-hidden="true">{secondary?.key === "macro" ? "Macro" : secondary?.label ?? "More"} ▾</span>
+          <select aria-label="More ticker sections" className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            value={secondary?.key ?? ""} onChange={(event) => {
+              const item = MORE_TABS.find(({ key }) => key === event.target.value);
+              if (item) selectTab(item.key);
+            }}>
+            <option value="" disabled>More</option>
+            {MORE_TABS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
       </div>
 
       {mobileQuote}
-      <div className="min-w-0 p-3 sm:p-4" role="tabpanel" id={`ticker-panel-${activeTab}`} aria-labelledby={`ticker-tab-${activeTab}`}>
-        {activeTab === "overview" ? <div>{overview}</div> : null}
+      <div className="min-w-0 p-3 sm:p-4" role={secondary ? "region" : "tabpanel"} id={`ticker-panel-${activeTab}`}
+        aria-label={secondary?.label} aria-labelledby={secondary ? undefined : `ticker-tab-${activeTab}`}>
+        {activeTab === "overview" ? (
+          <div>
+            {overview}
+            <section id="consensus" className="mt-4 scroll-mt-24 border-t border-white/10">
+              <button type="button" aria-expanded={analystsOpen} aria-controls="analyst-summary"
+                className="flex w-full items-center justify-between py-4 text-left text-sm font-semibold text-slate-200 hover:text-white"
+                onClick={() => {
+                  pendingSelection.current = analystsOpen ? null : "analysts";
+                  if (!analystsOpen) trackPanel("analysts", "selected");
+                  setAnalystsOpen(!analystsOpen);
+                  window.history.pushState(null, "", analystsOpen ? "#overview" : "#consensus");
+                }}>
+                Analyst consensus <span aria-hidden="true">{analystsOpen ? "−" : "+"}</span>
+              </button>
+              <div id="analyst-summary" hidden={!analystsOpen}>
+                {analystsOpen && (loadingAnalystConsensus || !analystConsensus
+                  ? <TickerAnalystConsensusSkeleton />
+                  : <TickerAnalystConsensusTab data={analystConsensus} symbol={symbol} />)}
+              </div>
+            </section>
+          </div>
+        ) : null}
         {chartVisited ? <div hidden={activeTab !== "chart"}>{chart}</div> : null}
         {activeTab === "congress" ? <div className="space-y-4">{congressActivity}</div> : null}
         {activeTab === "insiders" ? <div className="space-y-4">{insiderActivity}</div> : null}
@@ -1360,42 +1365,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
             </div>
             <div className={`min-h-0 flex-1 overflow-y-auto pr-1 ${SCROLL_REGION_CLASS}`}>
               {loadingFinancials || !financials ? <TickerFinancialsSkeleton /> : <TickerFinancialsPanel data={financials} />}
-            </div>
-          </div>
-        ) : null}
-        {activeTab === "valuation" ? (
-          <div className="relative flex min-h-0 flex-col space-y-4 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 xl:shrink-0">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Valuation</p>
-                <p className="mt-2 text-sm text-slate-400">Discounted cash-flow fair value, cash-flow bridge, and street target context for {symbol}.</p>
-              </div>
-              {valuation?.updatedAt ? (
-                <span className="text-[11px] uppercase tracking-[0.14em] text-slate-500">Updated {formatDateShort(valuation.updatedAt)}</span>
-              ) : null}
-            </div>
-            <div className={`min-h-0 flex-1 overflow-y-auto pr-1 ${SCROLL_REGION_CLASS}`}>
-              {loadingValuation || !valuation ? <TickerValuationSkeleton /> : <TickerValuationTab data={valuation} symbol={symbol} canViewDetails={canViewOwnership} />}
-            </div>
-          </div>
-        ) : null}
-        {activeTab === "consensus" ? (
-          <div className="relative flex min-h-0 flex-col space-y-4 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 xl:shrink-0">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">Analyst Consensus</p>
-                <p className="mt-2 text-sm text-slate-400">Current analyst direction, implied upside, and target agreement for {symbol}.</p>
-              </div>
-              {analystConsensus?.currentSnapshot?.ingestedAt ? (
-                <span className="text-[11px] uppercase tracking-[0.14em] text-slate-500">Updated {formatDateShort(analystConsensus.currentSnapshot.ingestedAt)}</span>
-              ) : null}
-            </div>
-            <div className={`min-h-0 flex-1 overflow-y-auto pr-1 ${SCROLL_REGION_CLASS}`}>
-              {loadingAnalystConsensus || !analystConsensus ? (
-                <TickerAnalystConsensusSkeleton />
-              ) : (
-                <TickerAnalystConsensusTab data={analystConsensus} symbol={symbol} />
-              )}
             </div>
           </div>
         ) : null}

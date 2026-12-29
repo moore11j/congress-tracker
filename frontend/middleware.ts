@@ -1,3 +1,4 @@
+import { campaignParamKeys } from "./lib/campaignAttribution";
 import { NextResponse, type NextRequest } from "next/server";
 import { isBioguideId, nameToSlug } from "./lib/memberSlug";
 import { isApprovedSeoPilotPath } from "./lib/seoQuality";
@@ -27,7 +28,6 @@ const publicStaticPaths = new Set([
   "/stock-analysis-platform",
   "/alternative-data-stock-analysis",
   "/compare",
-  "/reddit/stock-research",
 ]);
 // These pages are part of the terminal experience. Keep the public marketing
 // site focused on acquisition pages and send requests for app-owned content
@@ -346,6 +346,17 @@ async function routeRequest(request: NextRequest) {
   const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   const requestProto = forwardedProto || request.nextUrl.protocol.replace(/:$/, "");
   const isHttpCanonicalMarketingRequest = host === canonicalMarketingHost && requestProto === "http";
+
+  // Preserve existing campaign bookmarks without carrying arbitrary query data.
+  if ((pathname === "/reddit/stock-research" || pathname === "/reddit/stock-research/") &&
+      (isProductionSeoHost(host) || legacyMarketingHosts.has(host) || legacyAppHosts.has(host))) {
+    const home = new URL(`https://${canonicalMarketingHost}/`);
+    for (const key of campaignParamKeys) {
+      const value = request.nextUrl.searchParams.get(key);
+      if (value) home.searchParams.set(key, value);
+    }
+    return NextResponse.redirect(home, 308);
+  }
 
   // Retired generated research links should land directly on the working tab.
   const legacyTickerTab = pathname.match(/^\/ticker\/([A-Za-z0-9.^-]+)\/(earnings|financials)\/?$/i);

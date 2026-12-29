@@ -23,16 +23,11 @@ function renderFunction(file, name, props = {}) {
   return renderToStaticMarkup(React.createElement(module.exports[name], props));
 }
 
-test("Valuation upgrade label matches Ownership typography without altering its preview", () => {
-  const valuation = renderFunction("TickerValuationTab", "ProBlur", { children: "Valuation preview" });
+test("Ownership keeps its upgrade and the retired valuation prompt is gone", () => {
   const ownership = renderFunction("TickerOwnershipPanel", "LockedState");
-  const typography = "text-sm font-semibold text-emerald-100";
-  assert.ok(ownership.includes(typography));
-  assert.ok(valuation.includes(`class="${typography}">Upgrade to Pro`));
-  assert.doesNotMatch(valuation, /uppercase|tracking-/);
-  assert.match(valuation, /Full valuation details/);
-  assert.match(valuation, /blur-\[7px\]/);
-  assert.match(valuation, /href="\/pricing\?plan=pro"/);
+  assert.ok(ownership.includes("text-sm font-semibold text-emerald-100"));
+  assert.doesNotMatch(read("TickerContextCard"), /TickerValuationTab|getTickerValuation/);
+  assert.match(read("TickerContextCard"), /valuation: "financials"/);
 });
 
 test("Analyst Premium callout uses Macro layout and keeps the full feature description", () => {
