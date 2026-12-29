@@ -77,10 +77,8 @@ test("ticker chart overlays premium analyst history and rating-event markers", (
 test("ticker context does not eagerly request heavy tab data on overview mount", () => {
   const card = read("components/ticker/TickerContextCard.tsx");
 
-  assert.match(card, /if \(activeTab !== "news"\)/);
   assert.match(card, /if \(activeTab !== "financials"\)/);
   assert.match(card, /if \(activeTab !== "events"\)/);
-  assert.match(card, /getTickerNews\(symbol,/);
   assert.match(card, /getTickerFinancials\(symbol,/);
   assert.match(card, /getTickerSecFilings\(symbol,/);
   assert.doesNotMatch(card, /requestTickerHydration\(symbol,/);
@@ -322,13 +320,10 @@ test("ticker tabs settle warming responses into public no-data copy", () => {
   const api = read("lib/api.ts");
 
   assert.match(card, /rawStatus === "warming" \|\| rawStatus === "loading" && items\.length === 0 \? "no_data" : rawStatus === "empty" \? "no_data" : rawStatus/);
-  assert.match(card, /NEWS_EMPTY_MESSAGE = "No recent headlines found\."/);
   assert.match(card, /FILINGS_EMPTY_MESSAGE = "No recent filings found\."/);
   assert.match(api, /function normalizeTickerItemsResponse/);
-  assert.match(api, /arrayKeys: \["items", "news", "articles", "results", "data"\]/);
   assert.match(api, /arrayKeys: \["items", "press_releases", "pressReleases", "releases", "results", "data"\]/);
   assert.match(api, /arrayKeys: \["items", "filings", "sec_filings", "secFilings", "results", "data"\]/);
-  assert.match(card, /status === "loading" \? NEWS_LOADING_MESSAGE : status === "no_data" \? NEWS_EMPTY_MESSAGE : response\.message/);
   assert.match(read("components/ticker/TickerFinancialsPanel.tsx"), /Financial data is temporarily unavailable\./);
   assert.doesNotMatch(sourceStringLiterals(card), /FMP|provider|cache|402|heavy-route|budget/);
 });

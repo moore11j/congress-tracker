@@ -8137,31 +8137,6 @@ export async function getInsightsOverview(params?: {
   );
 }
 
-export async function getTickerNews(
-  symbol: string,
-  params?: { page?: number; limit?: number; authToken?: string | null; signal?: AbortSignal; source?: string },
-): Promise<InsightsNewsResponse> {
-  const url = buildApiUrl(`/api/tickers/${tickerPathSymbol(symbol)}/news`, { page: params?.page, limit: params?.limit });
-  return clientCachedJson<InsightsNewsResponse>(
-    `ticker-news:${url}`,
-    params?.signal,
-    async (signal) => normalizeTickerItemsResponse<NewsItem>(
-      await fetchPublicJson<unknown>(url, {
-        cache: "no-store",
-        next: { revalidate: 0 },
-        signal,
-        source: params?.source ?? "TickerPage",
-      }),
-      {
-        arrayKeys: ["items", "news", "articles", "results", "data"],
-        page: params?.page ?? 0,
-        limit: params?.limit ?? 20,
-        emptyMessage: "No recent headlines found.",
-      },
-    ) as InsightsNewsResponse,
-  );
-}
-
 export async function getTickerPressReleases(
   symbol: string,
   params?: { page?: number; limit?: number; authToken?: string | null; signal?: AbortSignal; source?: string },

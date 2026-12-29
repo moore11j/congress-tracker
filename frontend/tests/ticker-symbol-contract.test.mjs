@@ -24,7 +24,7 @@ test("frontend ticker API calls normalize and encode route symbols", () => {
   assert.match(api, /import \{ normalizeTickerSymbol \} from "@\/lib\/ticker";/);
   assert.match(api, /function tickerPathSymbol\(symbol: string\)/);
   assert.match(api, /encodeURIComponent\(normalizeTickerSymbol\(symbol\) \?\? symbol\.trim\(\)\)/);
-  assert.match(api, /\/api\/tickers\/\$\{tickerPathSymbol\(symbol\)\}\/news/);
+  assert.match(api, /\/api\/tickers\/\$\{tickerPathSymbol\(symbol\)\}\/press-releases/);
   assert.match(api, /\/api\/tickers\/\$\{tickerPathSymbol\(symbol\)\}\/financials/);
   assert.match(api, /\/api\/tickers\/\$\{tickerPathSymbol\(symbol\)\}\/chart-bundle/);
   assert.match(api, /\.map\(\(symbol\) => normalizeTickerSymbol\(symbol\)\)/);

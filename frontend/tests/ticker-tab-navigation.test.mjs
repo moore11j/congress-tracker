@@ -116,24 +116,30 @@ function renderTab(activeTab) {
   return renderToStaticMarkup(React.createElement(Card, { symbol: 'DEMO', overview: 'Overview content' }));
 }
 
-test('eight primary tabs and a separate accessible More selector retain research', () => {
+test('one tablist exposes Signals and Macro directly without empty controls', () => {
   const html = renderTab('overview');
   const labels = [...html.matchAll(/role="tab"[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
-  assert.deepEqual(labels, ['Overview', 'Chart', 'Financials', 'Filings', 'Ownership', 'Insider', 'Congress', 'Government contracts']);
-  assert.match(html, /aria-label="More ticker sections"/);
-  assert.deepEqual([...html.matchAll(/<option[^>]*>([^<]+)<\/option>/g)].map(match => match[1]), ['More', 'News', 'Signals', 'Research', 'Macro Positioning']);
+  assert.deepEqual(labels, ['Overview', 'Chart', 'Financials', 'Filings', 'Ownership', 'Insider', 'Congress', 'Government contracts', 'Signals', 'Macro Positioning']);
+  assert.doesNotMatch(html, /More ticker sections|Scroll tabs|Valuations|ticker-tab-(news|research)/);
   assert.match(html, /aria-expanded="false" aria-controls="analyst-summary"/);
-  assert.doesNotMatch(html, /Valuations/);
-  assert.match(html, /aria-label="Scroll tabs right"/);
-  assert.match(html, /aria-label="Scroll tabs left"/);
+  for (const key of ['signals', 'macro']) {
+    const selected = renderTab(key);
+    assert.match(selected, new RegExp('id="ticker-tab-' + key + '"[^>]*aria-selected="true"'));
+    assert.match(selected, new RegExp('role="tabpanel" id="ticker-panel-' + key + '" aria-labelledby="ticker-tab-' + key + '"'));
+  }
 });
 
-test('Events/Filings contains all three sources and Research still renders', () => {
+test('retired ticker links have destinations and no creation shortcut', () => {
+  const card = fs.readFileSync('components/ticker/TickerContextCard.tsx', 'utf8');
+  const page = fs.readFileSync('app/ticker/[symbol]/page.tsx', 'utf8');
+  assert.match(card, /research: "overview", news: "events"/);
+  assert.doesNotMatch(page, /ResearchActions|canCreateResearch|researchItems=/);
+  assert.match(page, /relatedResearchRequest = publicStalePageCache\s*\? getGeneratedResearchBriefCards/);
+});
+
+test('Filings retains all three sources', () => {
   const events = renderTab('events');
   assert.match(events, /Press Releases/);
   assert.match(events, /SEC Filings/);
   assert.match(events, /Disclosure Activity/);
-  const research = renderTab('research');
-  assert.match(research, /Walnut research/);
-  assert.match(research, /No published research is related to DEMO yet/);
 });

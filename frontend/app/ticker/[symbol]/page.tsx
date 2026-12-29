@@ -38,10 +38,9 @@ import { TickerInstitutionalSourceCardClient } from "@/components/ticker/TickerI
 import { TickerSignalActivityClient } from "@/components/ticker/TickerSignalActivityClient";
 import { TickerSignalsSourceCardClient } from "@/components/ticker/TickerSignalsSourceCardClient";
 import { ShareLinks } from "@/components/member/ShareLinks";
-import { ResearchActions } from "@/components/research/ResearchActions";
 import { TickerFollowButton } from "@/components/ticker/TickerFollowButton";
 import { SkeletonBlock } from "@/components/ui/LoadingSkeleton";
-import { entitlementsFromTierHint, hasEntitlement, isAdminEntitlement, type Entitlements } from "@/lib/entitlements";
+import { entitlementsFromTierHint, hasEntitlement, type Entitlements } from "@/lib/entitlements";
 import {
   cardClassName,
   compactInteractiveSurfaceClassName,
@@ -2926,7 +2925,6 @@ async function DeferredTickerContent({
   similarHistoricalSetups,
   optionsFlowSummary,
   technicalIndicators,
-  relatedResearch,
   fallbackSourceEntitlements,
   allowAuthHintEntitlementOverride,
   canViewProTickerContext,
@@ -2949,7 +2947,6 @@ async function DeferredTickerContent({
   similarHistoricalSetups?: SimilarHistoricalSetups | null;
   optionsFlowSummary: OptionsFlowSummary | null | undefined;
   technicalIndicators: TechnicalIndicators | null | undefined;
-  relatedResearch: PublicResearchBriefCard[];
   fallbackSourceEntitlements: TickerSourceEntitlements;
   allowAuthHintEntitlementOverride: boolean;
   canViewProTickerContext: boolean;
@@ -3069,10 +3066,6 @@ async function DeferredTickerContent({
   const summaryInsiderSells = summaryCount(summaryInsiders, "sell_count");
   const summaryCongressBuys = summaryCount(summaryCongress, "buy_count");
   const summaryCongressSells = summaryCount(summaryCongress, "sell_count");
-  const tickerResearch = relatedResearch
-    .filter((item) => item.tickers.map((ticker) => ticker.toUpperCase()).includes(normalizedSymbol))
-    .slice(0, 3);
-
   const congressActivity = (
 <>
 {showCongress ? (
@@ -3489,7 +3482,6 @@ showGovernmentContracts ? (
             key={normalizedSymbol}
             symbol={normalizedSymbol}
             canViewOwnership={canViewProTickerContext}
-            researchItems={tickerResearch}
             className="min-w-0 w-full"
             chart={<TickerChartLoader symbol={normalizedSymbol} days={selectedLookbackDays} deferLoad={deferHeavyTickerLoads} eager />}
             congressActivity={congressActivity}
@@ -3734,9 +3726,9 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
   const entitlementsRequest = authToken
     ? getEntitlements(authToken, { source: "TickerPage" }).catch(() => null)
     : Promise.resolve(entitlementsFromTierHint(authState.entitlementHint));
-  const relatedResearchRequest = getGeneratedResearchBriefCards()
-    .then((response) => response.items)
-    .catch(() => [] as PublicResearchBriefCard[]);
+  const relatedResearchRequest = publicStalePageCache
+    ? getGeneratedResearchBriefCards().then((response) => response.items).catch(() => [] as PublicResearchBriefCard[])
+    : Promise.resolve([]);
   const useAnonymousTickerSsrShell = publicStalePageCache
     ? false
     : shouldUseAnonymousTickerSsrShell({
@@ -3811,7 +3803,6 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
     ? hasEntitlement(entitlements, "premium_feed_metrics")
     : false;
   const canViewProContext = hasAuthForEntitlementDisplay && canUseProTickerContext(entitlements);
-  const canCreateResearch = Boolean(authToken) && isAdminEntitlement(entitlements);
   const fallbackSourceEntitlements = tickerContextSourceEntitlements(entitlements, hasAuthForEntitlementDisplay);
   const signalGateState = !shouldLoadSignals || signalActivityAuthPending
     ? null
@@ -4022,20 +4013,6 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
           ) : null}
         </div>
         <div className="grid w-[calc(100vw-2rem)] flex-none grid-cols-2 gap-2 [&>*]:w-full [&>*>button]:w-full [&>a]:justify-center [&>button]:justify-center sm:flex sm:w-auto sm:flex-initial sm:flex-wrap sm:items-center sm:justify-end sm:[&>*]:w-auto sm:[&>*>button]:w-auto">
-          {canCreateResearch ? (
-            <ResearchActions
-              canCreateResearch={canCreateResearch}
-              subject={{
-                kind: "ticker",
-                symbol: normalizedSymbol,
-                companyName: tickerName,
-                canonicalUrl: canonicalTickerUrl,
-                quote: contextBundle?.quote ?? null,
-                decisionLayer: contextBundle?.decision_layer ?? null,
-                signalsSummary: contextBundle?.signals_summary ?? null,
-              }}
-            />
-          ) : null}
           <TickerFollowButton key={normalizedSymbol} symbol={normalizedSymbol} />
           <Link href={`/compare/${encodeURIComponent(normalizedSymbol)}/_`} className={ghostButtonClassName}>Compare</Link>
           <ShareLinks canonicalUrl={canonicalTickerUrl} />
@@ -4060,7 +4037,6 @@ export async function TickerPageRenderer({ params, searchParams, requestHeaders 
           similarHistoricalSetups={contextBundle?.similar_historical_setups ?? null}
           optionsFlowSummary={profile.options_flow_summary}
           technicalIndicators={profile.technical_indicators}
-          relatedResearch={relatedResearch}
           fallbackSourceEntitlements={fallbackSourceEntitlements}
           allowAuthHintEntitlementOverride={authState.hasAuthHint}
           canViewProTickerContext={canViewProContext}
