@@ -258,10 +258,23 @@ def _watchlist_intraday_candidates(db: Session, *, since: datetime, limit: int) 
 
 
 def _signal_intraday_candidates(db: Session, *, since: datetime, limit: int, custom_price_only: bool = False) -> list[IntradayAlertCandidate]:
+    # Only load entitlements and subscriptions for accounts with recent
+    # candidates. Keep both per-user limits and the delivery checks below.
+    owners = select(MonitoringAlert.user_id).where(
+        MonitoringAlert.dismissed_at.is_(None),
+        MonitoringAlert.event_created_at >= since,
+    )
+    if custom_price_only:
+        owners = owners.where(MonitoringAlert.alert_type == "custom_alert")
+    else:
+        owners = owners.union_all(
+            select(ConfirmationMonitoringEvent.user_id).where(ConfirmationMonitoringEvent.created_at >= since)
+        )
     users = (
         db.execute(
             select(UserAccount)
             .where(UserAccount.is_suspended == False)  # noqa: E712
+            .where(UserAccount.id.in_(owners))
             .order_by(UserAccount.id.asc())
         )
         .scalars()

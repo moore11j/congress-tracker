@@ -4,19 +4,20 @@ import json
 from itertools import zip_longest
 import os
 import re
-from app.jobs.reference_schedule import PLAN_VERSION, PLAN_TTL, periods as _periods, attempts as reference_attempts
+from app.jobs.reference_schedule import PLAN_VERSION, PLAN_TTL, periods as _periods, attempts as reference_attempts, active_holds
 
 if __name__ == '__main__':
     from app.jobs.reference_preflight import early_result
     early = early_result()
     if early is not None:
         print(json.dumps(early, sort_keys=True))
-        raise SystemExit(1 if early['status'] == 'partial' else 0)
+        raise SystemExit(0)  # No work due, even when coverage remains partial.
 
-from sqlalchemy import or_, func, select
+from sqlalchemy import or_, func, select, text
 from app.background_job_guard import check_background_job_guard
 from app.clients.massive_stocks import MassiveStocksClient, MassiveStocksError
 from app.db import SessionLocal
+from app.jobs.warming_outcome import exit_code
 from app.jobs.collect_direct_feeds import collector_lock
 from app.models import InsightsSnapshot, InstitutionalPosition, InstitutionalFiling
 from app.services.direct_feed_store import DirectFeedDocument
@@ -66,12 +67,10 @@ def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=N
                     already_prepared.add(key)
             except (ValueError, TypeError, KeyError):
                 continue
-        # Match publication: historical independent mappings can introduce an
-        # alias conflict, while a reference-derived position cannot prove a
-        # different quarter's identity. Actual filing dates still gate each use.
-        mappings = {}
-        for cusip,symbol,first in db.execute(_mapping_dates()):
-            if first is not None: mappings.setdefault(cusip,[]).append((symbol,first.isoformat()))
+        # Keep only distinct identifiers and references to them per filing.
+        # Dated alias checks still run in original document and CUSIP order.
+        identifiers = {}
+        filings = []
         period_weights = {period: {} for period in periods}
         # Keyset rotation reaches older filings without increasing the scan or
         # source-request budget. Finish a descending pass, then wrap to new arrivals.
@@ -96,13 +95,28 @@ def plan_scopes(db, now, attempted_at, universe=None, *, source_scan_before_id=N
                 cusips={str(row.get('cusip','')).strip().upper() for row in parsed['positions']
                         if row.get('shareType')=='SH' and not row.get('putCall')}
             except (ValueError,TypeError,KeyError,AttributeError):held+=1;continue
+            eligible = [identifiers.setdefault(c, c) for c in sorted(cusips)
+                        if re.fullmatch(r'[A-Z0-9]{9}', c)
+                        and c+':'+period not in already_prepared and c+':'+period not in held_keys]
+            if eligible:
+                filings.append((period, filed, year, quarter, eligible))
+
+        # Avoid grouping every position when the window needs only a subset.
+        # Keep all historical dates and aliases for each requested identifier.
+        mappings = {}
+        if identifiers:
+            query = _mapping_dates()
+            if len(identifiers) <= 10000:
+                query = query.where(InstitutionalPosition.cusip.in_(list(identifiers)))
+            for cusip, symbol, first in db.execute(query):
+                if first is not None:
+                    mappings.setdefault(cusip, []).append((symbol, first.isoformat()))
+        for period, filed, year, quarter, eligible in filings:
             weights = period_weights[period]
-            for cusip in sorted(cusips):
-                if not re.fullmatch(r'[A-Z0-9]{9}',cusip):continue
+            for cusip in eligible:
                 candidates={symbol for symbol,first in mappings.get(cusip,[]) if first<=filed}
                 if mapped_symbol(cusip,candidates,year,quarter) is not None:continue
                 key=cusip+':'+period
-                if key in already_prepared or key in held_keys:continue
                 if key not in weights and len(weights)>=MAX_SCOPES:truncated=True;continue
                 weights[key]=weights.get(key,0)+1
         # Bound collection separately for both quarters before applying the
@@ -177,16 +191,9 @@ def _run_locked():
         compatible_plan=(cached_universe and cached_universe.get('version')==PLAN_VERSION
                          and cached_universe.get('periods')==sorted(_periods(now.date())))
         cursor=cached_universe.get('source_scan_next_before_id') if compatible_plan else None
-        holds = {}
-        # Bound retained failures to the same comparison quarters and to a
-        # week. A first stock miss still gets its ordinary OTC attempt.
-        for key, stamp in state.get('source_holds', {}).items():
-            try:
-                if (key.split(':')[-1] in _periods(now.date())
-                        and now < datetime.fromisoformat(stamp) <= now + timedelta(days=7)):
-                    holds[key] = stamp
-            except (TypeError, ValueError):
-                continue
+        holds = active_holds(state.get('source_holds', {}), now)
+        if not fresh_plan and db.get_bind().dialect.name == 'postgresql':
+            db.execute(text('SET LOCAL max_parallel_workers_per_gather = 0'))
         plan=plan_scopes(db,now,state.get('attempted_at',{}),cached_universe if fresh_plan else None,
                          source_scan_before_id=cursor, source_holds=holds)
         planned_at=planned_at if fresh_plan else now.isoformat()
@@ -221,8 +228,12 @@ def _run_locked():
             results.append({**scope,'status':'held','reason':type(exc).__name__})
             attempts[scope['key']]=now.isoformat();continue
         results.append(result)
-    receipt={'observed_at':now.isoformat(),'source_holds':len(holds),
-        'status':'partial' if holds or plan['universe_truncated'] or plan['held_documents']
+    # An identity miss is an evidence result. A provider failure or failed
+    # stage is an execution error, even when other scopes were completed.
+    errors = sum(r.get('status') not in {'reused', 'staged'}
+                 or r.get('identity_reason') == 'provider_response_unavailable' for r in results)
+    receipt={'execution_errors': errors, 'observed_at':now.isoformat(),'source_holds':len(holds),
+        'status':'partial' if errors or holds or plan['universe_truncated'] or plan['held_documents']
         or any(r.get('identity_status')!='verified' for r in results) else 'ok',
         **{key:value for key,value in plan.items() if key not in {'scopes','universe'}},'results':results,
         'planned_scopes':len(plan['scopes']),'completed_scopes':len(results),
@@ -250,4 +261,4 @@ def run():
 
 if __name__=='__main__':
     result=run();print(json.dumps(result,sort_keys=True))
-    raise SystemExit(1 if result['status']=='partial' else 0)
+    raise SystemExit(exit_code(result))

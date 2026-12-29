@@ -35,12 +35,25 @@ def attempts(attempted_at, now):
     return retained, times, recent
 
 
+def active_holds(stamps, now):
+    valid = {}
+    eligible = periods(now.date())
+    for key, stamp in stamps.items():
+        try:
+            if (key.split(':')[-1] in eligible
+                    and now < datetime.fromisoformat(stamp) <= now + timedelta(days=7)):
+                valid[key] = stamp
+        except (TypeError, ValueError, AttributeError):
+            continue
+    return valid
+
+
 def exhausted_plan(state, now):
     """Prove zero due scopes without trusting cached success/coverage counts.
 
-    Recent attempts alone exclude a scope in the full planner. Verified source
+    Recent attempts and valid holds exclude scopes in the full planner. Verified source
     records can only exclude additional scopes, so this proof does not need to
-    load their payloads. Any unattempted/expired key falls through.
+    load their payloads. Unheld due keys fall through.
     """
     universe = state.get('universe')
     planned_at = state.get('universe_prepared_at')
@@ -54,14 +67,15 @@ def exhausted_plan(state, now):
     if not isinstance(weights, dict) or len(weights)>5000:
         return None
     _, _, recent = attempts(state.get('attempted_at', {}), now)
-    if any(key not in recent for key in weights):
+    holds = active_holds(state.get('source_holds', {}), now)
+    if any(key not in recent and key not in holds for key in weights):
         return None
     # Never describe held or truncated evidence as complete preparation.
     if type(universe.get('universe_truncated')) is not bool or type(universe.get('held_documents')) is not int:
         return None
     if universe['held_documents'] < 0:
         return None
-    return {'status': 'partial' if universe['universe_truncated'] or universe['held_documents'] or universe.get('source_holds') else 'ok',
+    return {'status': 'partial' if universe['universe_truncated'] or universe['held_documents'] or holds or universe.get('source_holds') else 'ok',
         'reason': 'cached_plan_has_no_due_scopes', 'preflight': True,
         'planned_scopes': 0, 'completed_scopes': 0, 'pending_scopes': 0,
         'universe_size': len(weights), 'universe_truncated': universe['universe_truncated'],

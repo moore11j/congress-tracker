@@ -54,6 +54,15 @@ def project(facts_raw, company_raw, *, symbol, cik, observed_at, history_raw=Non
     matches = [s for s in company.get('tickers', []) if _symbol_key(s) == _symbol_key(symbol)]
     if len(matches) != 1:
         raise DirectSourceError('financial_symbol_identity_mismatch')
+    if symbol == 'CNQ' and filing_supplement:
+        # The reviewed CAD ratio bundle is not inline statement evidence.
+        # Preserve its typed hold under the ordinary history cache policy.
+        from app.services import sec_cnq_financials as cnq
+        if cik == cnq.CIK:
+            if filing_supplement.get('cnq_error'):
+                raise cnq.CnqFinancialError(filing_supplement['cnq_error'])
+            if 'cnq_originals' in filing_supplement:
+                raise cnq.CnqFinancialError('cnq_statement_history_unverified')
     if (filing_supplement or {}).get('evidence',{}).get('table_reporting'):
         from app.services.sec_tabular_reporting import panel
         return panel(facts_raw,company_raw,symbol=matches[0],cik=cik,observed_at=observed_at,supplement=filing_supplement)

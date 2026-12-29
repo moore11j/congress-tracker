@@ -6,6 +6,7 @@ import uuid
 
 from sqlalchemy import func, select, text
 from app.db import SessionLocal
+from app.jobs.warming_outcome import exit_code
 from app.models import InsightsSnapshot, ResearchThesis, Security, Watchlist, WatchlistItem
 from app.services import sec_directory
 from app.background_job_guard import check_background_job_guard
@@ -66,6 +67,11 @@ def _run_locked():
                 from app.services.sec_company_filings import get_company_filings
                 filing_list = get_company_filings(symbol=symbol)
                 result['filings_status'] = filing_list.get('status')
+                if filing_list.get('stale'):
+                    result['filings_reason'] = 'stale_after_refresh_failure'
+                    result['status'] = 'partial'
+                elif filing_list.get('status') not in {'ok', 'empty'}:
+                    result['filings_reason'] = filing_list.get('reason') or 'unavailable'
                 result['filings_provider'] = filing_list.get('provider')
                 result['filings_source_count'] = (filing_list.get('coverage') or {}).get('source_row_count')
                 if result['status'] == 'ok' and filing_list.get('status') not in {'ok', 'empty'}:
@@ -79,7 +85,13 @@ def _run_locked():
         attempts[symbol] = now.isoformat()
         if str(result.get('reason', '')).startswith(('Source transport failed', 'Source cooldown', 'Source HTTP ')):
             break
-    receipt = {'status': 'partial' if (len(watched)>1000 or len(research)>1000) or any(r['status'] != 'ok' for r in results) else 'ok',
+    absence = 'symbol_absent_from_sec_directory'
+    errors = sum(
+        (r['status'] != 'ok' and r.get('reason') != absence)
+        or r.get('filings_reason') not in (None, absence)
+        for r in results
+    )
+    receipt = {'execution_errors': errors, 'status': 'partial' if (len(watched)>1000 or len(research)>1000) or any(r['status'] != 'ok' for r in results) else 'ok',
         'observed_at': now.isoformat(), 'universe_size': len(symbols), 'universe_truncated': (len(watched)>1000 or len(research)>1000),
         'planned_scopes': min(5, len(symbols)), 'completed_scopes': len(results), 'results': results,
         'metadata_selection': os.getenv('COMPANY_METADATA_PROVIDER', 'fmp'),
@@ -90,7 +102,7 @@ def _run_locked():
         row = db.get(InsightsSnapshot, KEY, populate_existing=True, with_for_update=True)
         current = json.loads(row.payload_json) if row else {}
         if (current.get('lease') or {}).get('token') != token:
-            return {**receipt, 'status': 'partial', 'reason': 'warming_lease_lost'}
+            return {**receipt, 'status': 'partial', 'reason': 'warming_lease_lost', 'execution_errors': errors + 1}
         row.payload_json = json.dumps({'attempted_at': attempts, 'runs': [*current.get('runs', [])[-19:], receipt]}, sort_keys=True)
         row.fetched_at = now
         db.commit()
@@ -113,4 +125,4 @@ def run():
 if __name__ == '__main__':
     result = run()
     print(json.dumps(result, sort_keys=True))
-    raise SystemExit(1 if result['status'] in {'partial', 'unavailable'} else 0)
+    raise SystemExit(exit_code(result))

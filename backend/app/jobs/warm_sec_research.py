@@ -6,6 +6,7 @@ import uuid
 
 from sqlalchemy import func, select, text
 from app.db import SessionLocal
+from app.jobs.warming_outcome import exit_code
 from app.models import InsightsSnapshot, Security, Watchlist, WatchlistItem, DataEnrichmentJob
 from app.services import sec_financial_statements
 from app.background_job_guard import check_background_job_guard
@@ -101,6 +102,7 @@ def _run_locked():
         db.commit()
     # Planning commits before nested directory/panel cache transactions.
     results = []
+    errors = 0
     for symbol in symbols[:20]:
         try:
             # Reuse the validated result from the bulk read. Never re-fetch
@@ -111,6 +113,8 @@ def _run_locked():
             if isinstance(exc, InlineFactsError) or (
                     isinstance(exc, DirectSourceError) and str(exc).startswith('Source exceeds size limit:')):
                 holds[symbol] = (now + timedelta(hours=24)).isoformat()
+            else:
+                errors += 1
             result = {'scope': symbol, 'status': 'unavailable', 'reason': type(exc).__name__}
             if isinstance(exc, DirectSourceError):
                 # This transport accepts only fixed public SEC hosts; no credentials.
@@ -121,6 +125,7 @@ def _run_locked():
             break
     receipt = {'status': 'partial' if holds or len(watched)>1000 or len(requested_rows)>1000 or any(r['status'] not in {'ok','partial'} for r in results) else 'ok',
         'observed_at': now.isoformat(), 'universe_size': len(symbols), 'universe_truncated': len(watched)>1000 or len(requested_rows)>1000,
+        'execution_errors': errors,
         'deferred_source_holds': len(holds),
         'cached_results': sum(r['scope'] in fresh for r in results),
         'requested_scopes': len(requested), 'requested_cache_misses': len(missing),
@@ -131,7 +136,7 @@ def _run_locked():
         row = db.get(InsightsSnapshot, KEY, populate_existing=True, with_for_update=True)
         current = json.loads(row.payload_json) if row else {}
         if (current.get('lease') or {}).get('token') != token:
-            return {**receipt, 'status': 'partial', 'reason': 'warming_lease_lost'}
+            return {**receipt, 'status': 'partial', 'reason': 'warming_lease_lost', 'execution_errors': errors + 1}
         row.payload_json = json.dumps({'attempted_at': attempts, 'source_holds': holds, 'runs': [*current.get('runs', [])[-19:], receipt]}, sort_keys=True)
         row.fetched_at = now
         db.commit()
@@ -154,4 +159,4 @@ def run():
 if __name__ == '__main__':
     result = run()
     print(json.dumps(result, sort_keys=True))
-    raise SystemExit(1 if result['status'] in {'partial', 'unavailable'} else 0)
+    raise SystemExit(exit_code(result))

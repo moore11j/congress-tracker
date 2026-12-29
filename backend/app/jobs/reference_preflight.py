@@ -21,13 +21,15 @@ def read_state():
             application_name=f'walnut:reference-preflight:{os.getpid()}',
             options='-c default_transaction_read_only=on -c statement_timeout=1500 -c lock_timeout=500') as conn:
         with conn.cursor() as cursor:
-            cursor.execute("""SELECT payload_json::jsonb->>'cooldown_until',
-                payload_json::jsonb->>'last_started_at',
-                jsonb_build_object('universe',payload_json::jsonb->'universe',
-                    'universe_prepared_at',payload_json::jsonb->'universe_prepared_at',
-                    'attempted_at',payload_json::jsonb->'attempted_at')
-                FROM insights_snapshots WHERE kind=%s""", ('institutional-reference:warming:v1',))
-            return cursor.fetchone()
+            # The state is stored as text. Decode once on the worker instead
+            # of repeatedly casting the entire retry history on PostgreSQL.
+            cursor.execute("SELECT payload_json FROM insights_snapshots WHERE kind=%s",
+                           ('institutional-reference:warming:v1',))
+            row = cursor.fetchone()
+    if not row:
+        return None
+    state = json.loads(row[0])
+    return state.get('cooldown_until'), state.get('last_started_at'), state
 
 
 def early_result(*, now=None):

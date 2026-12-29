@@ -57,7 +57,7 @@ def test_read_uses_short_readonly_transaction(enabled, monkeypatch):
         def __enter__(self):return self
         def __exit__(self, *args):pass
         def execute(self, sql, params):observed.update(sql=sql, params=params)
-        def fetchone(self):return ('until', 'last')
+        def fetchone(self):return ('{"cooldown_until":"until","last_started_at":"last"}',)
     class Connection:
         def __enter__(self):return self
         def __exit__(self, *args):observed['closed']=True
@@ -66,7 +66,8 @@ def test_read_uses_short_readonly_transaction(enabled, monkeypatch):
         observed.update(dsn=dsn, options=kwargs);return Connection()
     monkeypatch.setenv('DATABASE_URL', 'postgresql+psycopg://localhost/test')
     monkeypatch.setattr(psycopg, 'connect', connect)
-    assert preflight.read_state() == ('until', 'last')
+    assert preflight.read_state() == ('until', 'last', {'cooldown_until':'until','last_started_at':'last'})
+    assert '::jsonb' not in observed['sql']
     assert observed['dsn'] == 'postgresql://localhost/test'
     assert observed['closed'] and observed['options']['connect_timeout']==2
     assert 'default_transaction_read_only=on' in observed['options']['options']

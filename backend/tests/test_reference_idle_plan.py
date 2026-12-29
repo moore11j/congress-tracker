@@ -65,14 +65,27 @@ def test_plan_expiry_never_moves(monkeypatch,age,skip):
     assert (preflight.early_result(now=NOW) is not None)==skip
 
 
-@pytest.mark.parametrize('truncated,held,exit_code',[(True,0,1),(False,1,1),(False,0,0)])
-def test_cli_idle_keeps_coverage_exit_code_without_application_imports(truncated,held,exit_code):
+@pytest.mark.parametrize('truncated,held,coverage',[(True,0,'partial'),(False,1,'partial'),(False,0,'ok')])
+def test_cli_idle_reports_coverage_separately_without_application_imports(truncated,held,coverage):
     p=state();p['universe'].update(universe_truncated=truncated,held_documents=held)
     code="import sys,runpy,importlib.abc\nfrom datetime import datetime\nfrom app.jobs import reference_preflight\nreference_preflight.read_state=lambda:(None,None,STATE)\nreal=reference_preflight.early_result\nreference_preflight.early_result=lambda:real(now=datetime.fromisoformat(NOW))\nclass Block(importlib.abc.MetaPathFinder):\n def find_spec(self,name,*args):\n  if name=='sqlalchemy' or name=='app.models':raise AssertionError('Heavy import during proven idle plan')\nsys.meta_path.insert(0,Block())\nrunpy.run_module('app.jobs.warm_institutional_reference',run_name='__main__')\n"
     code=code.replace('STATE',repr(p)).replace('NOW',repr(NOW.isoformat()))
     result=subprocess.run([sys.executable,'-c',code],cwd=Path(__file__).resolve().parents[1],
         env=os.environ.copy(),capture_output=True,text=True,timeout=15)
-    assert result.returncode==exit_code,result.stderr
+    assert result.returncode==0,result.stderr
     payload=json.loads(result.stdout)
+    assert payload['status'] == coverage
     assert payload['reason']=='cached_plan_has_no_due_scopes'
     assert payload['planned_scopes']==payload['public_writes']==payload['emails']==0
+
+
+@pytest.mark.parametrize('hours,skip', [(1, True), (168, True), (169, False), (0, False)])
+def test_idle_plan_uses_only_valid_source_holds(hours, skip):
+    plan = state()
+    key = '123456789:2026-09-30'
+    plan['attempted_at'][key] = (NOW - timedelta(days=2)).isoformat()
+    plan['source_holds'] = {key: (NOW + timedelta(hours=hours)).isoformat()}
+    early = schedule.exhausted_plan(plan, NOW)
+    assert (early is not None) == skip
+    if early:
+        assert early['status'] == 'partial'

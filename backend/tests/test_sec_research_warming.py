@@ -257,3 +257,36 @@ def test_invalid_filing_or_oversize_cools_down_without_publishing(factory, monke
         row.payload_json = json.dumps(state)
         db.commit()
     assert job.run()['completed_scopes'] == 1 and calls == ['ABC', 'ABC']
+
+
+def test_cnq_ratio_hold_is_cached_without_publishing_or_refetching(factory, monkeypatch):
+    from app.clients.direct_sources import DirectSourceClient
+    from app.services import sec_cnq_financials as cnq
+    monkeypatch.setattr(queue, 'DEFAULT_PREWARM_SYMBOLS', ['CNQ'])
+    monkeypatch.setattr(sec_directory, 'directory', lambda: {'CNQ': {'cik': cnq.CIK}})
+    calls = []
+    def get(self, url):
+        calls.append(url)
+        return json.dumps({'cik': cnq.CIK, 'name': 'Canadian Natural Resources',
+                           'tickers': ['CNQ'], 'facts': {}}).encode()
+    monkeypatch.setattr(DirectSourceClient, 'get', get)
+    def stale(*args, **kwargs):
+        raise cnq.CnqFinancialError('cnq_current_period_stale_or_future')
+    monkeypatch.setattr(cnq, 'acquire', stale)
+    first = job.run()
+    assert first['status'] == 'partial' and job.exit_code(first) == 0
+    assert first['results'][0]['reason'] == 'unverified_financial_history'
+    with factory() as db:
+        cached = sec_financial_statements.cached_payload(db, 'CNQ')
+        assert cached['status'] == 'unavailable'
+        assert cached['sourceEvidence']['coverageHold']['code'] == 'cnq_current_period_stale_or_future'
+    assert job.run()['cached_results'] == 1 and len(calls) == 2
+
+
+@pytest.mark.parametrize('error', [KeyError('evidence'), DirectSourceError('Source HTTP 429: SEC')])
+def test_unexpected_or_transport_failure_remains_nonzero(factory, monkeypatch, error):
+    def fail(symbol):
+        raise error
+    monkeypatch.setattr(sec_financial_statements, 'prepared', fail)
+    result = job.run()
+    assert result['execution_errors'] == 1 and job.exit_code(result) == 1
