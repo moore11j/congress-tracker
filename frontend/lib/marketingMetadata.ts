@@ -3,7 +3,8 @@ import { homepageContent } from "@/lib/homepageContent";
 
 export const WALNUT_MARKETING_URL = "https://walnutmarkets.com";
 export const WALNUT_APP_URL = "https://app.walnutmarkets.com";
-export const WALNUT_MARKETING_TITLE = homepageContent.metadata.title;
+// Keep the site-wide fallback independent of the public homepage title trial.
+export const WALNUT_MARKETING_TITLE = "Stock Analysis & Research Tools | Walnut Markets";
 export const WALNUT_MARKETING_DESCRIPTION = homepageContent.metadata.description;
 export const WALNUT_OG_DESCRIPTION = homepageContent.metadata.description;
 export const WALNUT_TWITTER_DESCRIPTION = homepageContent.metadata.socialDescription;
@@ -172,7 +173,7 @@ export function marketingSeoPageMetadata(
 
 export const walnutMarketingMetadata: Metadata = {
   metadataBase: new URL(WALNUT_MARKETING_URL),
-  title: WALNUT_MARKETING_TITLE,
+  title: homepageContent.metadata.title,
   description: WALNUT_MARKETING_DESCRIPTION,
   robots: {
     index: true,
@@ -183,7 +184,7 @@ export const walnutMarketingMetadata: Metadata = {
   },
   openGraph: {
     type: "website",
-    title: WALNUT_MARKETING_TITLE,
+    title: homepageContent.metadata.title,
     description: WALNUT_OG_DESCRIPTION,
     url: marketingCanonicalUrl("/"),
     siteName: "Walnut Markets",
@@ -199,7 +200,7 @@ export const walnutMarketingMetadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     site: WALNUT_X_HANDLE,
-    title: WALNUT_MARKETING_TITLE,
+    title: homepageContent.metadata.title,
     description: WALNUT_TWITTER_DESCRIPTION,
     images: [
       {

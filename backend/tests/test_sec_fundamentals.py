@@ -9,6 +9,18 @@ from app.services.sec_fundamentals import project_fundamentals, SecFundamentalsE
 NOW = datetime(2026, 10, 8, 18, tzinfo=timezone.utc)
 
 
+def pin_filing_clock(monkeypatch, module, observed_at):
+    """Exercise real filing age checks at the historical fixture's observation time."""
+    class FilingClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return observed_at.astimezone().replace(tzinfo=None)
+            return observed_at.astimezone(tz)
+
+    monkeypatch.setattr(module, "datetime", FilingClock)
+
+
 def sources():
     periods = [('2024-01-01', '2024-12-31', '2025-02-01', 100),
                ('2025-01-01', '2025-12-31', '2026-02-01', 120),

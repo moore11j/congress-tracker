@@ -43,7 +43,8 @@ def test_disabled_pressure_and_shared_collector_hold_before_cache_work(factory, 
 
 
 def test_prepares_actual_separate_cache_repeat_preserves_public_selection(factory, monkeypatch):
-    from test_sec_fundamentals import sources
+    from test_sec_fundamentals import NOW, pin_filing_clock, sources
+    pin_filing_clock(monkeypatch, sec_fundamentals_preparation, NOW)
     facts, company = sources()
     calls = []
     def fetch(self, url):

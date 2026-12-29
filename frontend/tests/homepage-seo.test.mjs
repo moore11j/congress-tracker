@@ -21,10 +21,16 @@ function load(file, env = { ...process.env, VERCEL_ENV: "production" }) {
 const seo = load("lib/tickerSeo.ts");
 const content = load("lib/homepageContent.ts").homepageContent;
 
-test("homepage metadata fits snippets and keeps the requested positioning", () => {
+test("public homepage uses the filing-specific title without changing default titles", () => {
   assert.equal(content.hero.title, "Know What You’re Buying.");
-  assert.equal(content.metadata.title, "Stock Analysis & Research Tools | Walnut Markets");
-  assert.ok(content.metadata.title.length <= 65);
+  assert.equal(content.metadata.title, "Walnut Markets — Stock Research from SEC Filings, Insider Trades & 13F Holdings");
+  const { walnutMarketingMetadata: home, WALNUT_MARKETING_TITLE } = load("lib/marketingMetadata.ts");
+  assert.equal(home.title, content.metadata.title);
+  assert.equal(home.openGraph.title, home.title);
+  assert.equal(home.twitter.title, home.title);
+  assert.equal(WALNUT_MARKETING_TITLE, "Stock Analysis & Research Tools | Walnut Markets");
+  assert.equal(home.robots.index, true);
+  assert.equal(new URL(home.alternates.canonical).href, "https://walnutmarkets.com/");
   assert.ok(content.metadata.description.length <= 165);
   assert.match(content.hero.description, /insider trades and institutional holdings agree or conflict/);
   assert.match(content.hero.description, /financials, price trends/);
