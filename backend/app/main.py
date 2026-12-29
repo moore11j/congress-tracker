@@ -52,7 +52,6 @@ from app.db import (
     ensure_institutional_activity_schema,
     ensure_leaderboard_snapshot_schema,
     ensure_macro_positioning_schema,
-    ensure_market_pressure_snapshot_schema,
     ensure_monitoring_alert_columns,
     ensure_outcome_ledger_schema,
     ensure_page_analytics_schema,
@@ -168,7 +167,6 @@ from app.routers.event_calendar import router as event_calendar_router
 from app.routers.institutional import router as institutional_router
 from app.routers.options_calculator import router as options_calculator_router
 from app.routers.institutional_ingest_admin import router as institutional_ingest_admin_router
-from app.routers.market_pressure import router as market_pressure_router
 from app.routers.notifications import router as notifications_router
 from app.routers.ai_marketing import router as ai_marketing_router
 from app.routers.growth_video import router as growth_video_router
@@ -4355,7 +4353,6 @@ def _startup_create_tables():
         ("schema_search_and_insights", lambda: ensure_search_and_insights_schema(engine)),
         ("schema_search_entities", lambda: ensure_search_entities_schema(engine)),
         ("schema_macro_positioning", lambda: ensure_macro_positioning_schema(engine)),
-        ("schema_market_pressure_snapshots", lambda: ensure_market_pressure_snapshot_schema(engine)),
         ("schema_leaderboard_snapshots", lambda: ensure_leaderboard_snapshot_schema(engine)),
         ("schema_strategy_storage", lambda: ensure_strategy_storage_schema(engine)),
         ("schema_ticker_content_cache", lambda: ensure_ticker_content_cache_schema(engine)),
@@ -15839,7 +15836,6 @@ app.include_router(analyst_consensus_router, prefix="/api")
 app.include_router(institutional_router, prefix="/api")
 app.include_router(options_calculator_router, prefix="/api")
 app.include_router(institutional_ingest_admin_router, prefix="/api")
-app.include_router(market_pressure_router, prefix="/api")
 app.include_router(screener_router, prefix="/api")
 app.include_router(top_stocks_router, prefix="/api")
 app.include_router(leaderboard_snapshots_router, prefix="/api")

@@ -52,7 +52,6 @@ FeatureKey = Literal[
     "institutional_feed",
     "institutional_filters",
     "macro_positioning",
-    "market_pressure",
     "walnut_strategies",
     "analyst_consensus",
     "analyst_consensus_history",
@@ -80,7 +79,6 @@ HARD_MINIMUM_FEATURE_TIERS: dict[FeatureKey, TierName] = {
     "institutional_feed": "pro",
     "institutional_filters": "pro",
     "macro_positioning": "pro",
-    "market_pressure": "pro",
     "custom_alert_rules": "pro",
     "walnut_strategies": "pro",
 }
@@ -138,7 +136,6 @@ ENTITLEMENTS: dict[TierName, TierEntitlements] = {
             "institutional_feed": 0,
             "institutional_filters": 0,
             "macro_positioning": 0,
-            "market_pressure": 0,
             "walnut_strategies": 0,
             "analyst_consensus": 1,
             "analyst_consensus_history": 0,
@@ -203,7 +200,6 @@ ENTITLEMENTS: dict[TierName, TierEntitlements] = {
             "institutional_feed": 0,
             "institutional_filters": 0,
             "macro_positioning": 0,
-            "market_pressure": 0,
             "walnut_strategies": 0,
             "analyst_consensus": 1,
             "analyst_consensus_history": 1,
@@ -286,7 +282,6 @@ ENTITLEMENTS: dict[TierName, TierEntitlements] = {
             "institutional_feed": 1,
             "institutional_filters": 1,
             "macro_positioning": 1,
-            "market_pressure": 1,
             "walnut_strategies": 1,
             "analyst_consensus": 1,
             "analyst_consensus_history": 1,
@@ -331,7 +326,6 @@ ENTITLEMENTS: dict[TierName, TierEntitlements] = {
                 "institutional_feed",
                 "institutional_filters",
                 "macro_positioning",
-                "market_pressure",
                 "walnut_strategies",
                 "analyst_consensus",
                 "analyst_consensus_history",
@@ -478,10 +472,6 @@ DEFAULT_FEATURE_GATES: dict[FeatureKey, dict[str, str]] = {
     "macro_positioning": {
         "required_tier": "pro",
         "description": "Institutional macro positioning intelligence for ticker confirmation.",
-    },
-    "market_pressure": {
-        "required_tier": "pro",
-        "description": "Sector-organized pressure maps for price movement and Walnut confirmation alignment.",
     },
     "walnut_strategies": {
         "required_tier": "pro",
@@ -769,14 +759,6 @@ PLAN_FEATURES: dict[FeatureKey, dict[str, Any]] = {
         "unit_plural": "",
         "sort_order": 114,
         "pricing_description": "Institutional Macro Positioning for ticker confirmation.",
-    },
-    "market_pressure": {
-        "label": "Pressure Map",
-        "kind": "feature",
-        "unit_singular": "",
-        "unit_plural": "",
-        "sort_order": 116,
-        "pricing_description": "Sector-organized pressure maps for price movement and Walnut confirmation alignment.",
     },
     "walnut_strategies": {
         "label": "Walnut Strategies",
@@ -1093,6 +1075,7 @@ def feature_gate_payloads(db: Session) -> list[dict[str, str]]:
             "description": row.description or DEFAULT_FEATURE_GATES.get(row.feature_key, {}).get("description", ""),
         }
         for row in feature_gate_rows(db)
+        if row.feature_key in DEFAULT_FEATURE_GATES
     ]
     return sorted(payloads, key=lambda item: str(item["feature_key"]))
 

@@ -38,7 +38,6 @@ DESTINATION_PATHS = {
     "Congress feed": "https://walnutmarkets.com/congress-trades",
     "Insider feed": "https://walnutmarkets.com/insider-trading-tracker",
     "Institutional page": "https://walnutmarkets.com/institutional-filings",
-    "Market Pressure": "https://walnutmarkets.com/market-pressure",
     "Screener": "https://walnutmarkets.com/screener",
     "Custom Walnut URL": DEFAULT_DESTINATION_URL,
 }

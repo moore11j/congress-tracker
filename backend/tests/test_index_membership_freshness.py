@@ -42,7 +42,6 @@ def fingerprint(db):
 
 
 def test_complete_current_sources_replace_captured_membership_preserving_history_and_repeat(db):
-    from app.services.market_pressure import _resolve_universe_symbols, _apply_universe_symbol_policy
     manifest = json.loads((ROOT / 'sources.json').read_text(encoding='utf-8'))['active_baseline']
     body = gzip.decompress((ROOT / 'active-baseline.json.gz').read_bytes())
     assert len(body) == manifest['bytes'] and hashlib.sha256(body).hexdigest() == manifest['sha256']
@@ -71,8 +70,7 @@ def test_complete_current_sources_replace_captured_membership_preserving_history
         ended = db.query(IndexMembership).filter_by(index_code=code, is_active=False).all()
         assert {row.symbol for row in ended} == {symbol for scope, symbol in before if scope == code} - set(data.symbols)
         assert all(row.effective_to == NOW.date() for row in ended)
-        expected = set(_apply_universe_symbol_policy(code, sorted(data.symbols)))
-        assert set(_resolve_universe_symbols(db, code, user=None)) == expected
+        assert set(service.active_index_membership_snapshot(db, code, now=NOW).symbols) == set(data.symbols)
         after = fingerprint(db)
         assert service.refresh_index_memberships_from_dataset(db, data).status == 'unchanged'
         assert fingerprint(db) == after
@@ -167,34 +165,6 @@ def test_failed_source_keeps_stale_data_and_does_not_claim_refresh(db, monkeypat
     assert results[0].status == 'failed'
     assert fingerprint(db) == before
     assert service.active_index_membership_snapshot(db, 'sp500', now=NOW+timedelta(days=10)).status == 'stale'
-
-
-@pytest.mark.parametrize('opened,force,market_only,expected', [
-    (True, False, True, ['memberships', 'prices']),
-    (False, False, True, ['prices']),
-    (False, True, True, ['memberships', 'prices']),
-    (False, False, False, ['memberships', 'prices']),
-])
-def test_existing_background_job_checks_memberships_before_prices_only_when_running(db, monkeypatch, opened, force, market_only, expected):
-    from app.jobs import refresh_market_pressure_snapshots as job
-    calls = []
-    monkeypatch.setattr(job.Base.metadata, 'create_all', lambda **kwargs: None)
-    for name in ['ensure_market_pressure_snapshot_schema', 'ensure_quote_cache_market_cap_schema', 'ensure_price_cache_volume_columns']:
-        monkeypatch.setattr(job, name, lambda *_: None)
-    monkeypatch.setattr(job, 'SessionLocal', lambda: db)
-    monkeypatch.setattr(job, 'is_market_hours', lambda: opened)
-    def members(session, *, universes):
-        assert session is db and universes == ['nasdaq100']
-        calls.append('memberships')
-        return []
-    def prices(session, **kwargs):
-        assert session is db and kwargs['universes'] == ['nasdaq100']
-        calls.append('prices')
-        return []
-    monkeypatch.setattr(job, 'refresh_due_wikipedia_memberships', members)
-    monkeypatch.setattr(job, 'refresh_market_pressure_snapshots', prices)
-    assert job.run(universes=['nasdaq100'], force=force, market_hours_only=market_only) == []
-    assert calls == expected
 
 
 @pytest.mark.parametrize('status,body,reason', [
