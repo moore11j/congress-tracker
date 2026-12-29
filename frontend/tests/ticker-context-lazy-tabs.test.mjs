@@ -21,10 +21,7 @@ function effectBlockStartingWith(fragment) {
 test("ticker context starts on overview and loads heavy tabs only after tab activation", () => {
   assert.match(card, /const \[activeTab, setActiveTab\] = useState<ContextTab>\("overview"\)/);
 
-  const newsEffect = effectBlockStartingWith('if (activeTab !== "news")');
-  assert.match(newsEffect, /return;/);
-  assert.match(newsEffect, /getTickerNews\(symbol/);
-  assert.ok(newsEffect.indexOf('if (activeTab !== "news")') < newsEffect.indexOf("getTickerNews(symbol"));
+  assert.doesNotMatch(card, /getTickerNews|TickerNewsPanel|NEWS_EMPTY_MESSAGE/);
 
   const financialsEffect = effectBlockStartingWith('if (activeTab !== "financials")');
   assert.match(financialsEffect, /return;/);
@@ -61,7 +58,6 @@ test("ticker context starts on overview and loads heavy tabs only after tab acti
 });
 
 test("ticker lazy tab requests have panel-specific attribution", () => {
-  assert.match(card, /const TICKER_NEWS_PANEL_SOURCE = "TickerNewsPanel"/);
   assert.match(card, /const TICKER_FINANCIALS_PANEL_SOURCE = "TickerFinancialsPanel"/);
   assert.match(card, /const TICKER_OWNERSHIP_PANEL_SOURCE = "TickerOwnershipPanel"/);
   assert.match(card, /const TICKER_ANALYST_CONSENSUS_PANEL_SOURCE = "TickerAnalystConsensusTab"/);
@@ -69,7 +65,6 @@ test("ticker lazy tab requests have panel-specific attribution", () => {
   assert.match(card, /const TICKER_FILINGS_PANEL_SOURCE = "TickerFilingsPanel"/);
   assert.match(card, /const TICKER_DISCLOSURE_PANEL_SOURCE = "TickerDisclosurePanel"/);
 
-  assert.match(card, /getTickerNews\(symbol, \{[^}]*source: TICKER_NEWS_PANEL_SOURCE/s);
   assert.match(card, /getTickerFinancials\(symbol, \{[^}]*source: TICKER_FINANCIALS_PANEL_SOURCE/s);
   assert.match(card, /getTickerOwnership\(symbol, \{[^}]*source: TICKER_OWNERSHIP_PANEL_SOURCE/s);
   assert.match(card, /getTickerAnalystConsensus\(symbol, \{[^}]*source: TICKER_ANALYST_CONSENSUS_PANEL_SOURCE/s);
@@ -93,7 +88,6 @@ test("ticker bottom activity detail fallback fetches on visibility with attribut
 });
 
 test("ticker tabs use truthful public empty states", () => {
-  assert.match(card, /const NEWS_EMPTY_MESSAGE = "No recent headlines found\."/);
   assert.match(card, /const ACTIVITY_EMPTY_MESSAGE = "No disclosure activity found for this ticker\."/);
 });
 

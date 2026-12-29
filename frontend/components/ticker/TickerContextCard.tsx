@@ -4,19 +4,16 @@ import { UpgradeImpression, UpgradeLink } from "@/components/billing/UpgradeLink
 
 import type { MutableRefObject, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { trackPanel, type PanelResult } from "@/lib/navigationTrial";
 import {
   getEvents,
   getTickerAnalystConsensus,
   getTickerFinancials,
   getTickerMacroPositioning,
-  getTickerNews,
   getTickerOwnership,
   getTickerPressReleases,
   getTickerSecFilings,
   type EventItem,
-  type InsightsNewsResponse,
   type MacroPositioningDriver,
   type MacroPositioningResponse,
   type NewsItem,
@@ -27,7 +24,6 @@ import {
   type TickerOwnershipResponse,
   type TickerValuationMetrics,
   type TickerValuationSection,
-  type PublicResearchBriefCard,
 } from "@/lib/api";
 import { formatDateShort } from "@/lib/format";
 import { cardClassName } from "@/lib/styles";
@@ -37,7 +33,6 @@ import { HorizontalScrollIndicators, useHorizontalScrollAffordance } from "@/com
 import { TickerFinancialsPanel, TickerFinancialsSkeleton } from "@/components/ticker/TickerFinancialsPanel";
 import { TickerOwnershipPanel, TickerOwnershipSkeleton } from "@/components/ticker/TickerOwnershipPanel";
 import { TickerAnalystConsensusSkeleton, TickerAnalystConsensusTab } from "@/components/ticker/TickerAnalystConsensusTab";
-import { TickerOperationalIntelligenceCard } from "@/components/ticker/TickerOperationalIntelligenceCard";
 import { TickerOperationalIntelligenceProvider } from "@/components/ticker/TickerOperationalIntelligenceProvider";
 import { ResearchMemoryAccessProvider } from "@/components/research-memory/ResearchMemoryAccess";
 
@@ -52,13 +47,12 @@ type Props = {
   contractsActivity?: ReactNode;
   mobileQuote?: ReactNode;
   canViewOwnership?: boolean;
-  researchItems?: PublicResearchBriefCard[];
   className?: string;
 };
 
-type ContextTab = "chart" | "congress" | "insiders" | "signals" | "contracts" | "overview" | "news" | "financials" | "ownership" | "events" | "macro" | "research";
+type ContextTab = "chart" | "congress" | "insiders" | "signals" | "contracts" | "overview" | "financials" | "ownership" | "events" | "macro";
 
-const PRIMARY_TABS: { key: ContextTab; label: string }[] = [
+const CONTEXT_TABS: { key: ContextTab; label: string }[] = [
   { key: "overview", label: "Overview" },
   { key: "chart", label: "Chart" },
   { key: "financials", label: "Financials" },
@@ -67,15 +61,11 @@ const PRIMARY_TABS: { key: ContextTab; label: string }[] = [
   { key: "insiders", label: "Insider" },
   { key: "congress", label: "Congress" },
   { key: "contracts", label: "Government contracts" },
-];
-const MORE_TABS: { key: ContextTab; label: string }[] = [
-  { key: "news", label: "News" },
   { key: "signals", label: "Signals" },
-  { key: "research", label: "Research" },
   { key: "macro", label: "Macro Positioning" },
 ];
-const CONTEXT_TABS = [...PRIMARY_TABS, ...MORE_TABS];
 const ACTIVITY_TAB_ALIASES: Record<string, ContextTab> = {
+  research: "overview", news: "events",
   valuation: "financials", valuations: "financials",
   consensus: "overview", analysts: "overview",
   "filings": "events",
@@ -86,21 +76,17 @@ const ACTIVITY_TAB_ALIASES: Record<string, ContextTab> = {
 };
 
 const TAB_CLASS = "relative flex h-12 shrink-0 items-center px-3 text-sm font-semibold transition";
-const NEWS_UNAVAILABLE_MESSAGE = "News is temporarily unavailable.";
 const PRESS_UNAVAILABLE_MESSAGE = "Press releases are temporarily unavailable.";
 const FILINGS_UNAVAILABLE_MESSAGE = "Filings are temporarily unavailable.";
 const ACTIVITY_UNAVAILABLE_MESSAGE = "Activity is temporarily unavailable.";
-const NEWS_LOADING_MESSAGE = "Loading news.";
 const FINANCIALS_LOADING_MESSAGE = "Loading financials.";
 const PRESS_LOADING_MESSAGE = "Loading press releases.";
 const FILINGS_LOADING_MESSAGE = "Loading filings.";
 const ACTIVITY_LOADING_MESSAGE = "Loading activity.";
-const NEWS_EMPTY_MESSAGE = "No recent headlines found.";
 const PRESS_EMPTY_MESSAGE = "No press releases found.";
 const FILINGS_EMPTY_MESSAGE = "No recent filings found.";
 const ACTIVITY_EMPTY_MESSAGE = "No disclosure activity found for this ticker.";
 const EVENTS_EMPTY_MESSAGE = "No recent press releases or disclosure activity found.";
-const TICKER_NEWS_PANEL_SOURCE = "TickerNewsPanel";
 const TICKER_FINANCIALS_PANEL_SOURCE = "TickerFinancialsPanel";
 const TICKER_OWNERSHIP_PANEL_SOURCE = "TickerOwnershipPanel";
 const TICKER_PRESS_PANEL_SOURCE = "TickerPressPanel";
@@ -117,7 +103,6 @@ const IMPLEMENTATION_DETAIL_TERMS = [
   ["unavailable", "under"].join(" "),
 ];
 const DISCLOSURE_EVENT_TYPES = new Set(["congress_trade", "insider_trade"]);
-const NEWS_REQUEST_TIMEOUT_MS = 12000;
 const PRESS_REQUEST_TIMEOUT_MS = 12000;
 const FINANCIALS_REQUEST_TIMEOUT_MS = 15000;
 const OWNERSHIP_REQUEST_TIMEOUT_MS = 12000;
@@ -246,33 +231,6 @@ function getSecFormTitle(form: string | null | undefined, rawTitle: string | nul
   const mapped = SEC_FORM_TITLES[normalized] ?? SEC_FORM_TITLES[normalized.replace(/^FORM\s+/, "")] ?? SEC_FORM_TITLES[`FORM ${normalized}`];
   if (mapped) return mapped;
   return "SEC Filing";
-}
-
-function unavailableNewsPage(limit = 20): InsightsNewsResponse {
-  return {
-    items: [],
-    status: "unavailable",
-    message: NEWS_UNAVAILABLE_MESSAGE,
-    page: 0,
-    limit,
-    has_next: false,
-  };
-}
-
-function normalizeNewsPage(response: InsightsNewsResponse, limit = 20): InsightsNewsResponse {
-  const items = Array.isArray(response.items) ? response.items : [];
-  const rawStatus = response.status ?? (items.length > 0 ? "ok" : "empty");
-  const status = rawStatus === "warming" || rawStatus === "loading" && items.length === 0 ? "no_data" : rawStatus === "empty" ? "no_data" : rawStatus;
-  return {
-    ...response,
-    items,
-    status,
-    item_count: typeof response.item_count === "number" ? response.item_count : items.length,
-    message: status === "loading" ? NEWS_LOADING_MESSAGE : status === "no_data" ? NEWS_EMPTY_MESSAGE : response.message,
-    page: Number.isFinite(response.page) ? response.page : 0,
-    limit: Number.isFinite(response.limit) ? response.limit : limit,
-    has_next: Boolean(response.has_next),
-  };
 }
 
 function unavailablePressPage(limit = 20): PressReleasesResponse {
@@ -564,14 +522,15 @@ export function TickerContextCard(props: Props) {
   return <ResearchMemoryAccessProvider><TickerOperationalIntelligenceProvider symbol={props.symbol}><TickerContextContents {...props} /></TickerOperationalIntelligenceProvider></ResearchMemoryAccessProvider>;
 }
 
-function TickerContextContents({ symbol, overview, chart, congressActivity, insiderActivity, signalActivity, institutionalActivity, contractsActivity, mobileQuote, canViewOwnership = false, researchItems = [], className }: Props) {
+function TickerContextContents({ symbol, overview, chart, congressActivity, insiderActivity, signalActivity, institutionalActivity, contractsActivity, mobileQuote, canViewOwnership = false, className }: Props) {
   const [activeTab, setActiveTab] = useState<ContextTab>("overview");
   const [analystsOpen, setAnalystsOpen] = useState(false);
   const pendingSelection = useRef<string | null>(null);
-  const secondary = MORE_TABS.find((item) => item.key === activeTab);
   const [chartVisited, setChartVisited] = useState(false);
+  const stripContainer = useRef<HTMLDivElement>(null);
   const { scrollRef, canScrollLeft, canScrollRight, updateScrollState, scrollByPage } =
-    useHorizontalScrollAffordance<HTMLDivElement>();
+    useHorizontalScrollAffordance<HTMLDivElement>(stripContainer);
+  const overflowing = canScrollLeft || canScrollRight;
 
   useEffect(() => {
     const selectLinkedTab = () => {
@@ -630,8 +589,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     window.history.pushState(null, "", `#${tab}`);
   }
 
-  const [newsPages, setNewsPages] = useState<InsightsNewsResponse[]>([]);
-  const [loadingNews, setLoadingNews] = useState(false);
 
   const [pressPages, setPressPages] = useState<PressReleasesResponse[]>([]);
   const [loadingPress, setLoadingPress] = useState(false);
@@ -651,7 +608,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
   const [analystConsensus, setAnalystConsensus] = useState<TickerAnalystConsensusResponse | null>(null);
   const [loadingAnalystConsensus, setLoadingAnalystConsensus] = useState(false);
 
-  const newsAbortRef = useRef<AbortController | null>(null);
   const pressAbortRef = useRef<AbortController | null>(null);
   const secAbortRef = useRef<AbortController | null>(null);
   const eventsAbortRef = useRef<AbortController | null>(null);
@@ -661,7 +617,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
   const analystConsensusAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    abortRequest(newsAbortRef);
     abortRequest(pressAbortRef);
     abortRequest(secAbortRef);
     abortRequest(eventsAbortRef);
@@ -669,7 +624,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     abortRequest(ownershipAbortRef);
     abortRequest(macroAbortRef);
     abortRequest(analystConsensusAbortRef);
-    setNewsPages([]);
     setPressPages([]);
     setSecPages([]);
     setDisclosureEvents([]);
@@ -678,7 +632,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     setOwnership(null);
     setMacroPositioning(null);
     setAnalystConsensus(null);
-    setLoadingNews(false);
     setLoadingPress(false);
     setLoadingSec(false);
     setLoadingEvents(false);
@@ -687,42 +640,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     setLoadingMacroPositioning(false);
     setLoadingAnalystConsensus(false);
   }, [symbol]);
-
-  useEffect(() => {
-    if (activeTab !== "news") {
-      abortRequest(newsAbortRef);
-      setLoadingNews(false);
-      return;
-    }
-    if (newsPages.length > 0 || loadingNews) return;
-
-    const controller = new AbortController();
-    abortRequest(newsAbortRef);
-    newsAbortRef.current = controller;
-    const timeoutGuard = startRequestTimeout(controller, NEWS_REQUEST_TIMEOUT_MS);
-    setLoadingNews(true);
-
-    getTickerNews(symbol, { page: 0, limit: 20, signal: controller.signal, source: TICKER_NEWS_PANEL_SOURCE })
-      .then((response) => {
-        if (!controller.signal.aborted) setNewsPages([normalizeNewsPage(response, 20)]);
-      })
-      .catch((error) => {
-        if (timeoutGuard.timedOut || !isAbortError(error)) setNewsPages([unavailableNewsPage(20)]);
-      })
-      .finally(() => {
-        timeoutGuard.clear();
-        if (newsAbortRef.current === controller) {
-          newsAbortRef.current = null;
-          setLoadingNews(false);
-        }
-      });
-
-    return () => {
-      timeoutGuard.clear();
-      controller.abort();
-      if (newsAbortRef.current === controller) newsAbortRef.current = null;
-    };
-  }, [activeTab, newsPages.length, symbol]);
 
   useEffect(() => {
     if (activeTab !== "financials") {
@@ -1076,8 +993,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     };
   }, [activeTab, eventsStatus, symbol]);
 
-  const newsResponse = newsPages[newsPages.length - 1] ?? null;
-  const newsItems = newsPages.flatMap((page) => page.items);
 
   const pressResponse = pressPages[pressPages.length - 1] ?? null;
   const pressItems = pressPages.flatMap((page) => page.items);
@@ -1108,30 +1023,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
         : ACTIVITY_EMPTY_MESSAGE;
   const eventsSettled = !loadingPress && !loadingSec && !loadingEvents && Boolean(pressResponse) && Boolean(secResponse) && Boolean(eventsStatus);
   const allEventsSourcesEmpty = eventsSettled && pressItems.length === 0 && secItems.length === 0 && disclosureEvents.length === 0;
-
-  const loadMoreNews = async () => {
-    if (!newsResponse?.has_next || loadingNews) return;
-    const controller = new AbortController();
-    abortRequest(newsAbortRef);
-    newsAbortRef.current = controller;
-    setLoadingNews(true);
-    try {
-      const next = normalizeNewsPage(await getTickerNews(symbol, {
-        page: newsResponse.page + 1,
-        limit: newsResponse.limit,
-        signal: controller.signal,
-        source: TICKER_NEWS_PANEL_SOURCE,
-      }), newsResponse.limit);
-      if (!controller.signal.aborted) setNewsPages((current) => [...current, next]);
-    } catch (error) {
-      if (!isAbortError(error) && newsPages.length === 0) setNewsPages([unavailableNewsPage(newsResponse.limit)]);
-    } finally {
-      if (newsAbortRef.current === controller) {
-        newsAbortRef.current = null;
-        setLoadingNews(false);
-      }
-    }
-  };
 
   const loadMorePress = async () => {
     if (!pressResponse?.has_next || loadingPress) return;
@@ -1210,10 +1101,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
         if (!eventsSettled) return null;
         if (!allEventsSourcesEmpty) return "available";
         return [pressResponse?.status, secResponse?.status, eventsStatus].includes("unavailable") ? "unavailable" : "empty";
-      case "news":
-        if (!newsResponse) return null;
-        return newsItems.length ? "available" : newsResponse.status === "unavailable" ? "unavailable" : "empty";
-      case "research": return researchItems.length ? "available" : "empty";
       default: return "shown";
     }
   }
@@ -1228,15 +1115,15 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
   return (
     <section id="ticker-research-panels" className={`${cardClassName} scroll-mt-24 min-w-0 max-w-full overflow-hidden !rounded-lg !p-0 ${className ?? ""} xl:flex xl:min-h-0 xl:flex-col`}>
       <div className="flex items-stretch border-b border-white/10 bg-slate-950/55">
-        <div className="relative min-w-0 flex-1">
+        <div ref={stripContainer} className="relative min-w-0 flex-1">
           <div
             id="ticker-tab-strip"
             ref={scrollRef}
             onScroll={updateScrollState}
-            className="mx-9 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className={`overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${overflowing ? "mx-9" : ""}`}
           >
-            <div className="flex min-w-max" role="tablist" aria-label="Ticker research sections">
-              {PRIMARY_TABS.map(({ key, label }, index) => (
+            <div className="flex min-w-max" role="tablist" aria-label="Ticker sections">
+              {CONTEXT_TABS.map(({ key, label }, index) => (
                 <button
                   key={key}
                   id={`ticker-tab-${key}`}
@@ -1244,15 +1131,15 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
                   role="tab"
                   aria-selected={activeTab === key}
                   aria-controls={`ticker-panel-${key}`}
-                  tabIndex={activeTab === key || (secondary && index === 0) ? 0 : -1}
+                  tabIndex={activeTab === key ? 0 : -1}
                   onClick={() => selectTab(key)}
                   onKeyDown={(event) => {
-                    const next = event.key === "ArrowRight" ? (index + 1) % PRIMARY_TABS.length
-                      : event.key === "ArrowLeft" ? (index - 1 + PRIMARY_TABS.length) % PRIMARY_TABS.length
-                      : event.key === "Home" ? 0 : event.key === "End" ? PRIMARY_TABS.length - 1 : null;
+                    const next = event.key === "ArrowRight" ? (index + 1) % CONTEXT_TABS.length
+                      : event.key === "ArrowLeft" ? (index - 1 + CONTEXT_TABS.length) % CONTEXT_TABS.length
+                      : event.key === "Home" ? 0 : event.key === "End" ? CONTEXT_TABS.length - 1 : null;
                     if (next === null) return;
                     event.preventDefault();
-                    document.getElementById(`ticker-tab-${PRIMARY_TABS[next].key}`)?.focus();
+                    document.getElementById(`ticker-tab-${CONTEXT_TABS[next].key}`)?.focus();
                   }}
                   className={`${TAB_CLASS} focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-amber-300 ${activeTab === key ? "text-amber-300 after:absolute after:bottom-0 after:left-5 after:right-5 after:h-0.5 after:bg-amber-300" : "text-slate-300 hover:bg-white/5 hover:text-white"}`}
                 >
@@ -1261,31 +1148,22 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
               ))}
             </div>
           </div>
-          <HorizontalScrollIndicators
-            canScrollLeft={canScrollLeft}
-            canScrollRight={canScrollRight}
-            onScrollLeft={() => scrollByPage(-1)}
-            onScrollRight={() => scrollByPage(1)}
-            ariaControls="ticker-tab-strip"
-            className=""
-          />
+          {overflowing ? (
+            <HorizontalScrollIndicators
+              canScrollLeft={canScrollLeft}
+              canScrollRight={canScrollRight}
+              onScrollLeft={() => scrollByPage(-1)}
+              onScrollRight={() => scrollByPage(1)}
+              ariaControls="ticker-tab-strip"
+              className=""
+            />
+          ) : null}
         </div>
-        <label className={`relative flex shrink-0 items-center gap-2 border-l border-white/10 px-3 text-sm font-semibold hover:bg-white/5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-amber-300 ${secondary ? "text-amber-300" : "text-slate-300"}`}>
-          <span aria-hidden="true">{secondary?.key === "macro" ? "Macro" : secondary?.label ?? "More"} ▾</span>
-          <select aria-label="More ticker sections" className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-            value={secondary?.key ?? ""} onChange={(event) => {
-              const item = MORE_TABS.find(({ key }) => key === event.target.value);
-              if (item) selectTab(item.key);
-            }}>
-            <option value="" disabled>More</option>
-            {MORE_TABS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-          </select>
-        </label>
       </div>
 
       {mobileQuote}
-      <div className="min-w-0 p-3 sm:p-4" role={secondary ? "region" : "tabpanel"} id={`ticker-panel-${activeTab}`}
-        aria-label={secondary?.label} aria-labelledby={secondary ? undefined : `ticker-tab-${activeTab}`}>
+      <div className="min-w-0 p-3 sm:p-4" role="tabpanel" id={`ticker-panel-${activeTab}`}
+        aria-labelledby={`ticker-tab-${activeTab}`}>
         {activeTab === "overview" ? (
           <div>
             {overview}
@@ -1313,45 +1191,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
         {activeTab === "insiders" ? <div className="space-y-4">{insiderActivity}</div> : null}
         {activeTab === "signals" ? signalActivity : null}
         {activeTab === "contracts" ? contractsActivity : null}
-        {activeTab === "news" ? (
-          <div className="relative flex min-h-0 flex-col space-y-4 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 xl:shrink-0">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-500">News</p>
-                <p className="mt-2 text-sm text-slate-400">Recent headlines tied to {symbol}.</p>
-              </div>
-            </div>
-            <div className={`min-h-0 flex-1 overflow-y-auto pr-1 ${SCROLL_REGION_CLASS}`}>
-              {loadingNews && newsPages.length === 0 ? (
-                <TabSkeleton />
-              ) : (
-                <NewsArticleList
-                  items={newsItems}
-                  status={newsResponse?.status}
-                  message={userFacingMessage(
-                    newsResponse?.message,
-                    newsResponse?.status === "loading"
-                      ? NEWS_LOADING_MESSAGE
-                      : newsResponse?.status === "unavailable"
-                        ? NEWS_UNAVAILABLE_MESSAGE
-                        : NEWS_EMPTY_MESSAGE,
-                  )}
-                  emptyMessage={NEWS_EMPTY_MESSAGE}
-                  showSymbol={false}
-                  showImage
-                  compact
-                />
-              )}
-              <div className="mt-4">
-                <LoadMoreButton
-                  disabled={!newsResponse?.has_next || loadingNews}
-                  label={loadingNews ? "Loading..." : "Load more"}
-                  onClick={loadMoreNews}
-                />
-              </div>
-            </div>
-          </div>
-        ) : null}
         {activeTab === "financials" ? (
           <div className="relative flex min-h-0 flex-col space-y-4 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 xl:shrink-0">
@@ -1365,32 +1204,6 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
             </div>
             <div className={`min-h-0 flex-1 overflow-y-auto pr-1 ${SCROLL_REGION_CLASS}`}>
               {loadingFinancials || !financials ? <TickerFinancialsSkeleton /> : <TickerFinancialsPanel data={financials} />}
-            </div>
-          </div>
-        ) : null}
-        {activeTab === "research" ? (
-          <div className="relative flex min-h-0 flex-col space-y-4 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 xl:shrink-0">
-              <div>
-                <h2 className="text-xl font-semibold text-slate-100">Walnut research</h2>
-                <p className="mt-1 text-sm text-slate-400">Walnut analysis and thematic briefs related to {symbol}.</p>
-              </div>
-              <Link href="/research" className="text-sm font-semibold text-emerald-200 hover:text-emerald-100">All research</Link>
-            </div>
-            <div className={`min-h-0 flex-1 overflow-y-auto pr-1 ${SCROLL_REGION_CLASS}`}>
-              {researchItems.length ? (
-                <div className="divide-y divide-white/10 border-y border-white/10">
-                  {researchItems.map((item) => (
-                    <Link key={item.slug} href={item.route} className="block px-1 py-4 transition hover:bg-white/[0.025] focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-300">
-                      <p className="text-sm font-semibold text-slate-100">{item.title}</p>
-                      <p className="mt-1 text-sm leading-6 text-slate-400">{item.description}</p>
-                    </Link>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-slate-500">No published research is related to {symbol} yet.</p>
-              )}
-              <TickerOperationalIntelligenceCard symbol={symbol} />
             </div>
           </div>
         ) : null}

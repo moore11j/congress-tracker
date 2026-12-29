@@ -10,8 +10,7 @@ const tickerPage = read("app/ticker/[symbol]/page.tsx");
 const api = read("lib/api.ts");
 const analytics = read("lib/googleAnalytics.ts");
 
-test("ticker header uses the follow activation control without changing admin research actions", () => {
-  assert.match(tickerPage, /<ResearchActions[\s\S]*canCreateResearch=\{canCreateResearch\}/);
+test("ticker header uses the follow activation control without research actions", () => {
   assert.match(tickerPage, /<TickerFollowButton key=\{normalizedSymbol\} symbol=\{normalizedSymbol\} \/>/);
   assert.doesNotMatch(tickerPage, /<AddTickerToWatchlist symbol=\{normalizedSymbol\} \/>/);
   assert.match(followButton, /★ Follow \$\{normalizedSymbol\}/);

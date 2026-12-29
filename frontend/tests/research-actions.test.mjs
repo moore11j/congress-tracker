@@ -8,11 +8,8 @@ const componentSource = fs.readFileSync(path.join(root, "components/research/Res
 const tickerPage = fs.readFileSync(path.join(root, "app/ticker/[symbol]/page.tsx"), "utf8");
 const comparePage = fs.readFileSync(path.join(root, "app/compare/[left]/[right]/page.tsx"), "utf8");
 
-test("ticker and compare pages expose Create Research actions", () => {
-  assert.match(tickerPage, /<ResearchActions/);
-  assert.match(tickerPage, /kind: "ticker"/);
-  assert.match(tickerPage, /canCreateResearch=\{canCreateResearch\}/);
-  assert.match(tickerPage, /<ResearchActions[\s\S]*?<TickerFollowButton key=\{normalizedSymbol\} symbol=\{normalizedSymbol\} \/>/);
+test("Compare retains Create Research after its removal from tickers", () => {
+  assert.doesNotMatch(tickerPage, /ResearchActions|canCreateResearch/);
   assert.match(comparePage, /canCreateResearch/);
   assert.match(comparePage, /<ResearchActions\s+canCreateResearch=\{canCreateResearch\}\s+subject=\{\{ kind: "compare", data \}\}/);
 });
@@ -20,8 +17,6 @@ test("ticker and compare pages expose Create Research actions", () => {
 test("Create Research is gated behind admin entitlement checks", () => {
   assert.match(componentSource, /canCreateResearch: boolean/);
   assert.match(componentSource, /if \(!canCreateResearch\) return null/);
-  assert.match(tickerPage, /isAdminEntitlement\(entitlements\)/);
-  assert.match(tickerPage, /\{canCreateResearch \? \(/);
   assert.match(comparePage, /getEntitlements\(authState\.token/);
   assert.match(comparePage, /isAdminEntitlement\(entitlements\)/);
   assert.doesNotMatch(comparePage, /hasEntitlement\(entitlements, "institutional_feed"\)/);

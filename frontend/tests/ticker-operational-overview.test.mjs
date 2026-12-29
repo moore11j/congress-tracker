@@ -52,19 +52,13 @@ test("operational rows are bounded and leave room for existing inputs", () => {
   assert.equal(result.catalysts.at(-1).category, "fundamentals");
 });
 
-test("Research houses details beneath briefs and shares one fetch with Overview", () => {
+test("Overview keeps source links and the shared provider after the Research tab is retired", () => {
   const context = fs.readFileSync("components/ticker/TickerContextCard.tsx", "utf8");
-  const research = context.slice(context.indexOf('{activeTab === "research" ? ('), context.indexOf('{activeTab === "ownership" ? ('));
-  assert.ok(research.indexOf("researchItems.map") < research.indexOf("<TickerOperationalIntelligenceCard"));
-  assert.equal((context.match(/<TickerOperationalIntelligenceCard/g) ?? []).length, 1);
   assert.match(context, /<TickerOperationalIntelligenceProvider/);
-  for (const file of ["TickerOperationalIntelligenceCard", "TickerDecisionPanels"]) {
-    const source = fs.readFileSync(`components/ticker/${file}.tsx`, "utf8");
-    assert.match(source, /useTickerOperationalIntelligence/);
-    assert.doesNotMatch(source, /getTickerOperationalIntelligence\(/);
-  }
   const panel = fs.readFileSync("components/ticker/TickerDecisionPanels.tsx", "utf8");
   assert.match(panel, /researchSourceHref\(item.sourceUrl\)/);
-  assert.match(panel, /href="#research"/);
+  assert.doesNotMatch(panel, /href="#research"/);
+  assert.match(panel, /useTickerOperationalIntelligence/);
+  assert.doesNotMatch(panel, /getTickerOperationalIntelligence\(/);
   assert.match(panel, /failed \?/);
 });
