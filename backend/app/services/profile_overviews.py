@@ -115,7 +115,15 @@ def profiles_summary(
     department_count = department_current["departments"]
     latest_institutional_value = institutional_current["portfolio_value"]
     institutional_count = institutional_current["institutions"]
-    card_trends = common("card_trends", lambda: _profile_card_trends(db, institutional_period=institutional_period))
+    # Reuse the same two public sums already read for these cards. Never
+    # carry a total into a different request, batch or reporting quarter.
+    sums = {}
+    if _batch is not None and institutional_period is not None:
+        sums[institutional_period] = latest_institutional_value
+        sums[_previous_quarter(*institutional_period)] = institutional_previous["portfolio_value"]
+    card_trends = common("card_trends", lambda: _profile_card_trends(
+        db, institutional_period=institutional_period, known_values=sums
+    ))
     return {
         "status": "ok",
         "cards": [
@@ -477,6 +485,26 @@ def departments_overview(
     }
 
 
+def _activity_query(db: Session, types: list[str], now: datetime, limit: int):
+    order = Event.ts.desc(), Event.id.desc()
+    if (len(types) <= 1 or not all(kind.startswith(("institutional", "major_holder", "cluster", "smart_money"))
+                                    for kind in types) or db.get_bind().dialect.name != "postgresql"):
+        return select(Event).where(Event.event_type.in_(types), Event.ts <= now).order_by(*order).limit(limit)
+
+    # Rare types can force a backward walk through unrelated activity. Each
+    # disjoint type contributes at most K of the newest K rows. Only fetch
+    # payloads for the final winners, using the same id tie break throughout.
+    branches = [
+        select(Event.id, Event.ts)
+        .where(Event.event_type == kind, Event.ts <= now)
+        .order_by(*order).limit(limit)
+        for kind in types
+    ]
+    candidates = union_all(*branches).subquery()
+    winners = select(candidates.c.id).order_by(candidates.c.ts.desc(), candidates.c.id.desc()).limit(limit).subquery()
+    return select(Event).join(winners, Event.id == winners.c.id).order_by(*order)
+
+
 def profile_activity(
     db: Session,
     *,
@@ -514,27 +542,12 @@ def profile_activity(
         for group, group_event_types in activity_groups:
             if group == "institutions" and not include_institutions:
                 continue
-            rows.extend(
-                db.execute(
-                    select(Event)
-                    .where(Event.event_type.in_(group_event_types))
-                    .where(Event.ts <= now)
-                    .order_by(Event.ts.desc(), Event.id.desc())
-                    # Source rows can lack a reportable profile name. Fetch a
-                    # small buffer so those records do not starve a tab of the
-                    # five useful entries the dashboard can render.
-                    .limit(bounded_per_type_limit * 3)
-                ).scalars().all()
-            )
+            # Preserve the existing buffer for rows without a reportable name.
+            query = _activity_query(db, group_event_types, now, bounded_per_type_limit * 3)
+            rows.extend(db.execute(query).scalars().all())
         rows.sort(key=lambda row: (row.ts or datetime.min.replace(tzinfo=timezone.utc), row.id or 0), reverse=True)
     else:
-        rows = db.execute(
-            select(Event)
-            .where(Event.event_type.in_(event_types))
-            .where(Event.ts <= now)
-            .order_by(Event.ts.desc(), Event.id.desc())
-            .limit(bounded_limit)
-        ).scalars().all()
+        rows = db.execute(_activity_query(db, event_types, now, bounded_limit)).scalars().all()
     company_names = _company_names(db, [row.symbol for row in rows])
     activity = [_activity_payload(row, company_names) for row in rows]
     if requested == "all" and per_type_limit is not None:
@@ -859,7 +872,10 @@ def _metric(label: str, value: Any, previous: Any = None, format_type: str = "nu
     return {"label": label, "value": _float_or_int(value), "previous_value": _float_or_int(previous), "change_pct": _float_or_int(change_pct), "format": format_type}
 
 
-def _profile_card_trends(db: Session, *, institutional_period: tuple[int, int] | None) -> dict[str, dict[str, Any]]:
+def _profile_card_trends(
+    db: Session, *, institutional_period: tuple[int, int] | None,
+    known_values: dict[tuple[int, int], float | int | None] | None = None,
+) -> dict[str, dict[str, Any]]:
     """Return the compact-card series at the cadence provided by each source.
 
     Congressional disclosures, Form 4s, and contract awards can be grouped by
@@ -884,7 +900,7 @@ def _profile_card_trends(db: Session, *, institutional_period: tuple[int, int] |
             "metric_label": "Portfolio Value",
             "value_format": "currency",
             "cadence": "quarterly filings",
-            "points": _quarterly_institutional_value_trend(db, latest_period=institutional_period),
+            "points": _quarterly_institutional_value_trend(db, latest_period=institutional_period, known_values=known_values),
         },
         "departments": {
             "metric_label": "Contract Value",
@@ -960,7 +976,10 @@ def _monthly_department_contract_trend(db: Session) -> list[dict[str, Any]]:
     return [{"label": month.strftime("%b %y"), "value": _float_or_int(values[(month.year, month.month)]) or 0} for month in months]
 
 
-def _quarterly_institutional_value_trend(db: Session, *, latest_period: tuple[int, int] | None) -> list[dict[str, Any]]:
+def _quarterly_institutional_value_trend(
+    db: Session, *, latest_period: tuple[int, int] | None,
+    known_values: dict[tuple[int, int], float | int | None] | None = None,
+) -> list[dict[str, Any]]:
     periods = _institutional_periods(db)
     if latest_period is not None:
         periods = [period for period in periods if period <= latest_period]
@@ -970,16 +989,16 @@ def _quarterly_institutional_value_trend(db: Session, *, latest_period: tuple[in
         selected = [latest_period, *[period for period in selected if period != latest_period]][:4]
     if not selected:
         return []
-    rows = db.execute(
-        select(
-            InstitutionalPosition.report_year,
-            InstitutionalPosition.report_quarter,
-            func.sum(InstitutionalPosition.value_usd),
-        )
-        .where(tuple_(InstitutionalPosition.report_year, InstitutionalPosition.report_quarter).in_(selected))  # type: ignore[name-defined]
-        .group_by(InstitutionalPosition.report_year, InstitutionalPosition.report_quarter)
-    ).all()
-    values = {(int(year), int(quarter)): _float_or_int(value) or 0 for year, quarter, value in rows}
+    values = {period: value or 0 for period, value in (known_values or {}).items()}
+    missing = [period for period in selected if period not in values]
+    if missing:
+        rows = db.execute(
+            select(InstitutionalPosition.report_year, InstitutionalPosition.report_quarter,
+                   func.sum(InstitutionalPosition.value_usd))
+            .where(tuple_(InstitutionalPosition.report_year, InstitutionalPosition.report_quarter).in_(missing))
+            .group_by(InstitutionalPosition.report_year, InstitutionalPosition.report_quarter)
+        ).all()
+        values.update({(int(year), int(quarter)): _float_or_int(value) or 0 for year, quarter, value in rows})
     return [
         {"label": f"Q{quarter} {year}", "value": values.get((year, quarter), 0)}
         for year, quarter in reversed(selected)

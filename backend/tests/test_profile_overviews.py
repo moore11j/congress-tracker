@@ -1197,3 +1197,42 @@ def test_congress_periods_preserve_missing_members_and_null_side_amounts():
         assert [item["value"] for item in summary[:4]] == [3, 50, None, 1]
         assert [item["previous_value"] for item in summary[:3]] == [1, None, 30]
         assert len([q for q in queries if "FILTER (WHERE" in q and "FROM events" in q]) == 2
+
+
+def test_sparse_activity_limits_each_type_then_fetches_payloads():
+    from unittest.mock import Mock
+    from sqlalchemy.dialects.postgresql import dialect
+    from app.services.profile_overviews import _activity_query, PROFILE_ACTIVITY_TYPES
+
+    db = Mock()
+    db.get_bind.return_value.dialect.name = "postgresql"
+    now = datetime.now(timezone.utc)
+
+    def sql(types):
+        return str(_activity_query(db, types, now, 15).compile(dialect=dialect()))
+
+    rare = sql(["institutional_distribution", "major_holder_exit"])
+    assert rare.count("UNION ALL") == 1 and rare.count("LIMIT") == 3
+    assert rare.count("payload_json") == 1 and rare.count("events.ts <=") == 2
+    assert rare.count("events.ts DESC, events.id DESC") == 3
+    for types in [[], ["congress_trade"], list(PROFILE_ACTIVITY_TYPES)]:
+        assert "UNION ALL" not in sql(types)
+
+
+def test_trend_only_reuses_exact_quarter_sums(monkeypatch):
+    from unittest.mock import Mock
+    from app.services import profile_overviews as views
+
+    db = Mock()
+    quarters = [(2026, 1), (2025, 4)]
+    monkeypatch.setattr(views, "_institutional_periods", lambda db: quarters)
+    monkeypatch.setattr(views, "_complete_institutional_periods", lambda db, periods: periods)
+    known = {(2026, 1): 27, (2025, 4): None, (2025, 1): 100}
+    rows = views._quarterly_institutional_value_trend(db, latest_period=(2026, 1), known_values=known)
+    assert rows == [{"label": "Q4 2025", "value": 0}, {"label": "Q1 2026", "value": 27}]
+    db.execute.assert_not_called()
+    del known[(2025, 4)]
+    db.execute.return_value.all.return_value = [(2025, 4, 31)]
+    rows = views._quarterly_institutional_value_trend(db, latest_period=(2026, 1), known_values=known)
+    assert [x["value"] for x in rows] == [31, 27]
+    assert list(db.execute.call_args.args[0].compile().params.values()) == [[(2025, 4)]]
