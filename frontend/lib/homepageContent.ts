@@ -12,7 +12,7 @@ export const homepageContent = {
       "Research stocks in one place and see where financials, price trends, insider trades and institutional holdings agree or conflict.",
   },
   metadata: {
-    title: "Stock Analysis & Research Tools | Walnut Markets",
+    title: "Walnut Markets — Stock Research from SEC Filings, Insider Trades & 13F Holdings",
     description:
       "Research stocks in one place. Compare financials, price trends, insider trades and institutional holdings with Walnut Markets. Start exploring for free.",
     socialDescription:

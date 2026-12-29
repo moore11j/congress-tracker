@@ -151,9 +151,9 @@ test("homepage research activation keeps the existing search flow and emits GA4 
 
 test("landing metadata reflects research and monitoring positioning", () => {
   assert.match(marketingMetadata, /import \{ homepageContent \} from "@\/lib\/homepageContent"/);
-  assert.match(marketingMetadata, /WALNUT_MARKETING_TITLE = homepageContent\.metadata\.title/);
+  assert.match(marketingMetadata, /title: homepageContent\.metadata\.title/);
   assert.match(marketingMetadata, /WALNUT_MARKETING_DESCRIPTION = homepageContent\.metadata\.description/);
-  assert.match(homepageContent, /title: "Stock Analysis & Research Tools \| Walnut Markets"/);
+  assert.match(homepageContent, /title: "Walnut Markets — Stock Research from SEC Filings, Insider Trades & 13F Holdings"/);
   assert.match(homepageContent, /Compare financials, price trends, insider trades and institutional holdings/);
   assert.match(marketingMetadata, /canonical: marketingCanonicalUrl\("\/"\)/);
   assert.match(marketingMetadata, /openGraph:/);
