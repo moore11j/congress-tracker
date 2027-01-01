@@ -539,7 +539,8 @@ def test_congress_overview_counts_unique_member_names_when_bioguide_ids_are_miss
     payload = congress_overview(db, chamber="house", period_days=365)
 
     assert payload["summary"][3]["value"] == 2
-    assert payload["monthly_activity"][-1]["active_members"] == 2
+    [trade_month] = [row for row in payload["monthly_activity"] if row["period"] == now.strftime("%b %y")]
+    assert trade_month["active_members"] == 2
 
 
 def test_insiders_overview_uses_normalized_open_market_transactions():
