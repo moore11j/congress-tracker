@@ -489,6 +489,8 @@ def _signal_alert_candidate(user: UserAccount, alert: MonitoringAlert, watchlist
         "alert_url": watchlist_url if is_custom_alert else f"{_frontend_base_url()}/ticker/{ticker}" if ticker != "UNKNOWN" else f"{_frontend_base_url()}/signals",
         "sort_timestamp": _coerce_aware(alert.event_created_at).isoformat(),
     }
+    if alert.source_type != "watchlist":
+        context["_watchlist_origin"] = "other"
     price_reference_skip = None
     if is_custom_price_alert and (payload.get("daily_price_rule") or rule_name in DEFAULT_INTRADAY_PRICE_MOVE_ALERT_NAMES):
         # Price values/alert row IDs change across repeated observations. The
@@ -600,7 +602,7 @@ def _send_intraday_candidate(
         db,
         to_email=candidate.user.email,
         template_key=candidate.template_key,
-        context=candidate.context,
+        context={**candidate.context, "_watchlist_origin": _intraday_origin(candidate)},
         user_id=candidate.user.id,
         category="alerts",
         idempotency_key=idempotency_key,
@@ -705,6 +707,14 @@ def _skip_result(candidate: IntradayAlertCandidate, reason: str) -> dict[str, An
         "to_email": normalize_email(candidate.user.email),
         "error": reason,
     }
+
+
+def _intraday_origin(candidate: IntradayAlertCandidate) -> str:
+    if candidate.watchlist_id is None or candidate.context.get("_watchlist_origin") == "other":
+        return "other"
+    if candidate.context.get("price_session_identity"):
+        return "price_rule"
+    return "watchlist_activity"
 
 
 def _intraday_key(candidate: IntradayAlertCandidate) -> str:

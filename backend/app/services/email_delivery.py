@@ -162,6 +162,7 @@ def send_email(
     )
     if existing is not None:
         delivery.status = "queued"
+        delivery.payload_json = json.dumps(_safe_payload(context), sort_keys=True)
         delivery.error = None
         db.commit()
 
@@ -258,10 +259,35 @@ def _create_delivery(
 
 
 def _safe_payload(context: dict[str, Any]) -> dict[str, Any]:
+    # Shared templates do not identify the underlying alert source. Persist
+    # only the server-selected category, never watchlist IDs or rule details.
+    origin = context.get("_watchlist_origin")
     return {
-        "context_keys": sorted(str(key) for key in context.keys()),
+        **({"watchlist_origin": origin} if origin in ("price_rule", "watchlist_activity", "daily_digest", "other") else {}),
+        "context_keys": sorted(str(key) for key in context if key != "_watchlist_origin"),
         "redacted_fields": sorted(key for key in ("reset_url", "verification_url") if key in context),
     }
+
+
+def delivery_origin(delivery: EmailDelivery, payload: dict[str, Any]) -> str:
+    """Classify the source independently of delivery status. Never infer digest contents."""
+    template = delivery.template_key
+    if template in ("alerts.watchlist_activity", "alerts.watchlist_intraday"):
+        return "watchlist_activity"
+    if template not in ("alerts.signal_intraday", "alerts.signal_alert"):
+        return "other"
+    if payload.get("watchlist_origin") in ("price_rule", "watchlist_activity", "daily_digest", "other"):
+        return payload["watchlist_origin"]
+    if template == "alerts.signal_intraday":
+        prefix = f"intraday:{template}:user:{delivery.user_id}:"
+        key = delivery.idempotency_key or ""
+        if key.startswith(prefix + "watchlist:"):
+            return "watchlist_activity"
+        if key.startswith(prefix + "price-session:"):
+            # Older keys deliberately omit list ID. Reconcile to rule evidence
+            # before counting them as confirmed watchlist sends.
+            return "legacy_price_session"
+    return "unknown"
 
 
 def _delivery_result(delivery: EmailDelivery) -> dict[str, Any]:

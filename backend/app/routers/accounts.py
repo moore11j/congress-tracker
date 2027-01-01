@@ -73,7 +73,7 @@ from app.rate_limit import (
     rate_limit_password_reset_request,
     rate_limit_register,
 )
-from app.services.email_delivery import email_delivery_enabled, send_email
+from app.services.email_delivery import delivery_origin, email_delivery_enabled, send_email
 from app.services.email_digests import (
     DEFAULT_DIGEST_TIMEZONE,
     run_digest_job,
@@ -6794,6 +6794,9 @@ def _email_template_payload(template: EmailTemplate) -> dict[str, Any]:
 
 
 def _email_delivery_payload(delivery: EmailDelivery) -> dict[str, Any]:
+    payload = _loads_dict(delivery.payload_json)
+    if delivery.category == "alerts":
+        payload = {**payload, "watchlist_origin": delivery_origin(delivery, payload)}
     return {
         "id": delivery.id,
         "user_id": delivery.user_id,
@@ -6807,7 +6810,7 @@ def _email_delivery_payload(delivery: EmailDelivery) -> dict[str, Any]:
         "status": delivery.status,
         "idempotency_key": delivery.idempotency_key,
         "error": delivery.error,
-        "payload": _loads_dict(delivery.payload_json),
+        "payload": payload,
         "created_at": delivery.created_at,
         "sent_at": delivery.sent_at,
     }
