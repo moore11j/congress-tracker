@@ -3,8 +3,8 @@
   "files": {
     "index.html": {
       "url": "https://investors.modernatx.com/quarterly-results",
-      "sha256": "c698a0452658b1f2d4630096db9df0cf0fdcafbbdded2fa57f98165374c04a47",
-      "bytes": 227901
+      "sha256": "19d58441d6cabf95dc8d510c955ab9401953eb1657887bafd4ed1b133d338463",
+      "bytes": 227876
     },
     "transcript-q3.pdf": {
       "url": "https://irp.cdn-website.com/89dd0539/files/uploaded/MRNA-USQ_Transcript_2026-11-06.pdf",
@@ -14,11 +14,11 @@
         "key": "MRNA:earnings_transcript:2026:Q3",
         "source_sha256": "fc4632f8927bf1e9ab2fef28a04354c9685483be2c881efce116e7c8fa632dd4",
         "source_bytes": 234294,
-        "metadata_sha256": "293db216db6c05df9095a1768b51679a27442caa081550601948442dc24685f3",
+        "metadata_sha256": "530b9229a84430c9884d29560bfdb3ef188ccf99e91eedba0427bb9c062aef4e",
         "status": "passed",
         "text_sha256": "d6803ca9fb7be42fb522860fb754171d97273153fee036e7a5d833d6dbaae260",
         "chars": 60854,
-        "complete_output_sha256": "e9f7e44f6454329f288a07519db2038be0c622cd4362231395e92fe8a3f84d3c"
+        "complete_output_sha256": "a93511f422d747b6122cee12cdfedac13d0837df12fe330bbe542b15150c4efe"
       }
     },
     "mrna-2026-q2.pdf": {
@@ -29,11 +29,11 @@
         "key": "MRNA:earnings_transcript:2026:Q2",
         "source_sha256": "8422323b1781b23f945a870a7b1cffae1291752d42198cb0f92e46ca091a6efc",
         "source_bytes": 228350,
-        "metadata_sha256": "9622f7dd730908055d0d0a72a7d8bb1f3b94b5e6d8201aab2cb701d368ba4473",
+        "metadata_sha256": "2303818625526d1b391e075018d937824f43331909f40e1b5054c7dec682242c",
         "status": "passed",
         "text_sha256": "6e586f04fcee82d41d135b2c0944aaa176eba0f9174b7e4d327cc95835bd3d8b",
         "chars": 62294,
-        "complete_output_sha256": "37349e695773f85990604faaf718055af38979ab28a2858b01e6a2ea1e7c4ec3"
+        "complete_output_sha256": "7a7581b1d0df9532585a96febc16f8a0236595b3ecdef705b4ad929ac65866e2"
       }
     },
     "mrna-2026-q1.pdf": {
@@ -44,11 +44,11 @@
         "key": "MRNA:earnings_transcript:2026:Q1",
         "source_sha256": "59f08feb0b4fdc661afa6d9d81af83c34391ef11de41a30956702b127a5d49da",
         "source_bytes": 230604,
-        "metadata_sha256": "571fd30cfd07a318f6a6f2e8622620885efce46bf055d7ed5892570d17a23c6c",
+        "metadata_sha256": "d4354cff8a405f113a96fc1f972ad9fc30f8b566f488e122d926aa585c7ab84e",
         "status": "passed",
         "text_sha256": "e4e204d4d38259e14e950de27f20c3605fafcf2fc835655542dcb21757e60bde",
         "chars": 62948,
-        "complete_output_sha256": "0b40d7ca1976a755fa24bc41e7a7e0ace40a831c32b06eeea58017ff8a02d6d1"
+        "complete_output_sha256": "f170c741dfe986de1332c618f957d49842f9e471ba5030cb3dffad7dc166ba01"
       }
     },
     "mrna-2025-q4.pdf": {
@@ -59,11 +59,11 @@
         "key": "MRNA:earnings_transcript:2025:Q4",
         "source_sha256": "e5bc414464167a5f278be4283db6caffdbbd4f5309a43662abba62383590692e",
         "source_bytes": 224330,
-        "metadata_sha256": "77d2954716d9d88c9c703aa6ff97421c20f2dc68952d7f90124f111e113ecbc9",
+        "metadata_sha256": "03988add61785cb2e6fe78b8d9c62930c591fb5116b2b92f6b35acf51a599b39",
         "status": "passed",
         "text_sha256": "727a6cc19aff6ad424aad7bc8ffab4ff78d1825e1be6deff81808b0041c7ece4",
         "chars": 61625,
-        "complete_output_sha256": "698761fec5167448534114da23e3a631448f00b3796353642d1bad3f4bc16b40"
+        "complete_output_sha256": "3156cb1ec3dfa4e34f3474fcba349b90a0de1105e7a770c4028c05c7b38a3ee8"
       }
     },
     "mrna-2025-q3.pdf": {
@@ -74,11 +74,11 @@
         "key": "MRNA:earnings_transcript:2025:Q3",
         "source_sha256": "a7d0b199251ed81eb6febc58bc9192c526a9f8262e7486817e2fc98a73c8a1b4",
         "source_bytes": 163061,
-        "metadata_sha256": "1abeeefd66c7ff47227a09b5c460071c2a1e10d205921db18909bb242df9f654",
+        "metadata_sha256": "04cbf34820790e87f996fb182e2dabb1c0fa64f7634c137bc89941e0e781d36b",
         "status": "passed",
         "text_sha256": "32e7ba47912924b18ba456d550b7cd2ddb5d49be4f7755f494d11c5220fefb3f",
         "chars": 55996,
-        "complete_output_sha256": "409a379ff252754b716acec9fc1cd305e52f1ff088189e1eea626184ebd6b951"
+        "complete_output_sha256": "68d7314e63647f91681ae29866569ff9b9101615aa10b8bbebdee582caad4b0b"
       }
     },
     "mrna-2025-q2.pdf": {
@@ -89,11 +89,11 @@
         "key": "MRNA:earnings_transcript:2025:Q2",
         "source_sha256": "572dda5f8473c524c23feade42338c15e08fba6a3552f6ba82062d2634d167e9",
         "source_bytes": 174167,
-        "metadata_sha256": "dbe736171e0efa09a289a89b43a1afc40e459eedff3a3277ab77ef6c93527588",
+        "metadata_sha256": "00d2ff7f956a705876afc4edca781d986ce805ef7601a25157883e09219b71d7",
         "status": "passed",
         "text_sha256": "7db40caa5f15bad11ad61da14df5a3949c3337d518dc2b08f29ee1282341e618",
         "chars": 67735,
-        "complete_output_sha256": "8b20a113be6541596573e3c21b75375a7d542c12793af4de0aa1bc796dc41362"
+        "complete_output_sha256": "b5f5721c5b8f4762505b5861edc0289dfbec15fe500474cd9be37eabca1fdfb9"
       }
     },
     "mrna-2025-q1.pdf": {
@@ -104,11 +104,11 @@
         "key": "MRNA:earnings_transcript:2025:Q1",
         "source_sha256": "34dddc0f9141584cee375eb51e17d3bf15aedb18dbbc81a8236a93c8934886ec",
         "source_bytes": 169060,
-        "metadata_sha256": "8b414bd1eca3d60b0cf6d44a479a61c9d2b3a8365db0d08f9ac5766fa02029d3",
+        "metadata_sha256": "27992c73604dbe1737ffde4e422ed223aa15955083bdf7877dd8cf31cc9f4df8",
         "status": "passed",
         "text_sha256": "a0a7313d972a375f94530af790eb1c8ffabada9ad44ed62a3eef0851faf17572",
         "chars": 61050,
-        "complete_output_sha256": "244001669612bb1c7337993ba441e15379f0413e6d8edb3d441591850a744280"
+        "complete_output_sha256": "16007a2bd107b4ede484e3cddb1eda0b96e074b32a77a7e22301fb81443cb3aa"
       }
     }
   },

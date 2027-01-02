@@ -381,6 +381,12 @@ def build_signal_alert_digest(
     news_items = [item for item in qualified_items if _signal_item_category(item) == "news"]
     press_release_items = [item for item in qualified_items if _signal_item_category(item) == "press_releases"]
     activity_item_count = sum(len(section_items) for section_items in activity_sections.values())
+    # Count only content retained after preferences, qualification and display caps.
+    includes_watchlist = any(
+        item.get("source_type") == "watchlist"
+        or (item.get("source_type") == "confirmation_monitoring" and item.get("source_id"))
+        for item in qualified_items
+    ) or any(item.get("_from_watchlist") for section in activity_sections.values() for item in section)
     lead = scoring_items[0] if scoring_items else {}
     is_single = len(scoring_items) == 1
     ticker = str(lead.get("ticker") or "Monitoring digest")
@@ -398,6 +404,7 @@ def build_signal_alert_digest(
         items=scoring_items,
         context={
             "monitoring_user_id": user.id,
+            "_watchlist_origin": "daily_digest" if includes_watchlist else "other",
             "first_name": _first_name(user),
             "signal_subject": signal_subject,
             "signal_title": signal_title,
@@ -1472,6 +1479,7 @@ def _signal_activity_sections(db: Session, alerts: list[MonitoringAlert]) -> dic
             continue
         item = _activity_item_from_event(event)
         if item:
+            item["_from_watchlist"] = alert.source_type == "watchlist"
             sections[section].append(item)
             seen.add(alert.event_id)
     return sections

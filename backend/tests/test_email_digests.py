@@ -242,7 +242,9 @@ def _monitoring_alert(
     body: str | None = None,
     payload: dict | None = None,
 ) -> MonitoringAlert:
-    now = ts or datetime.now(timezone.utc)
+    # The query window excludes its endpoint. A coarse clock can return
+    # the same timestamp for the fixture and the following digest call.
+    now = ts or (datetime.now(timezone.utc) - timedelta(seconds=1))
     alert = MonitoringAlert(
         user_id=user.id,
         source_type=source_type,
@@ -272,7 +274,7 @@ def _confirmation_event(
     event_type: str = "confirmation_upgraded",
     score_after: int = 84,
 ) -> ConfirmationMonitoringEvent:
-    now = ts or datetime.now(timezone.utc)
+    now = ts or (datetime.now(timezone.utc) - timedelta(seconds=1))
     event = ConfirmationMonitoringEvent(
         user_id=user.id,
         watchlist_id=watchlist.id,
@@ -2294,6 +2296,7 @@ def test_signal_digest_uses_discovery_time_for_date_only_congress_alerts():
 
         digest = build_signal_alert_digest(db, user, window_start, window_end=window_end)
 
+        assert digest.context["_watchlist_origin"] == "daily_digest"
         assert digest.items_count == 1
         assert "Gilbert Cisneros" in digest.context["congress_trades_text"]
         assert "NVDA" in digest.context["congress_trades_text"]

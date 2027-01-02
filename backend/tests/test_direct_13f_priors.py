@@ -1,6 +1,6 @@
 import copy
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import func, select
@@ -9,8 +9,16 @@ from app.clients.direct_sources import DirectSourceError
 from app.models import Event, InstitutionalFiling, InstitutionalPosition
 from app.services.direct_13f_priors import collect_13f_priors, prior_metadata, pending_prior_documents
 from app.services.direct_feed_collection import parse_document
-from app.services.direct_feed_store import DirectFeedDocument, DirectFeedRevision, discover, record_document, utcnow
+from app.services.direct_feed_store import DirectFeedDocument, DirectFeedRevision, discover, record_document
 from test_direct_sec_collection import db, META, submission
+
+
+@pytest.fixture(autouse=True)
+def filing_clock(monkeypatch):
+    # Keep the October 6 fixture inside the real 93-day window, including the 8-day recheck.
+    instant = datetime(2026, 10, 12, 15, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.services.direct_13f_priors.utcnow", lambda: instant)
+    return instant
 
 
 def inputs(db):
@@ -99,7 +107,7 @@ def additional_source(db, *, filed='2026-10-06', status='parsed'):
     return ident
 
 
-def test_held_source_cools_down_without_starving_new_work_or_falsifying_freshness(db):
+def test_held_source_cools_down_without_starving_new_work_or_falsifying_freshness(db, filing_clock):
     doc_id, _, _, _ = inputs(db)
     original = db.get(DirectFeedDocument, doc_id).checked_at
     db.get(DirectFeedDocument, doc_id).reconciliation_json = '{"matched":[12]}'
@@ -110,19 +118,19 @@ def test_held_source_cools_down_without_starving_new_work_or_falsifying_freshnes
     doc = db.get(DirectFeedDocument, doc_id)
     assert doc.checked_at == original and json.loads(doc.reconciliation_json)['matched'] == [12]
     second = additional_source(db)
-    now = utcnow()
+    now = filing_clock
     assert pending_prior_documents(db, since=date(2026,10,1), now=now)['document_ids'] == [second]
     assert pending_prior_documents(db, since=date(2026,10,1), now=now+timedelta(hours=25))['document_ids'] == [second, doc_id]
     doc = db.get(DirectFeedDocument, doc_id); doc.content_hash = 'changed'; db.commit()
     assert doc_id in pending_prior_documents(db, since=date(2026,10,1), now=now)['document_ids']
 
 
-def test_successful_source_reuses_verified_prior_and_rechecks_invalidated_evidence(db):
+def test_successful_source_reuses_verified_prior_and_rechecks_invalidated_evidence(db, filing_clock):
     doc_id, _, history, prior = inputs(db)
     class Client:
         def get(self, url): return json.dumps(history).encode() if url.endswith('.json') else prior
     result = collect_13f_priors(db, Client(), document_ids=[doc_id])
-    now = utcnow()
+    now = filing_clock
     assert pending_prior_documents(db, since=date(2026,10,1), now=now)['document_ids'] == []
     second = additional_source(db)
     assert pending_prior_documents(db, since=date(2026,10,1), now=now+timedelta(days=8))['document_ids'] == [second, doc_id]
