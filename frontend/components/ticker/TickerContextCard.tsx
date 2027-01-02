@@ -4,6 +4,7 @@ import { UpgradeImpression, UpgradeLink } from "@/components/billing/UpgradeLink
 
 import type { MutableRefObject, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import { resolveAlert, alertResearch } from "@/lib/watchlistResearch";
 import { trackPanel, type PanelResult } from "@/lib/navigationTrial";
 import {
   getEvents,
@@ -525,6 +526,7 @@ export function TickerContextCard(props: Props) {
 function TickerContextContents({ symbol, overview, chart, congressActivity, insiderActivity, signalActivity, institutionalActivity, contractsActivity, mobileQuote, canViewOwnership = false, className }: Props) {
   const [activeTab, setActiveTab] = useState<ContextTab>("overview");
   const [analystsOpen, setAnalystsOpen] = useState(false);
+  const [alertSymbol, setAlertSymbol] = useState<string | null>(null);
   const pendingSelection = useRef<string | null>(null);
   const [chartVisited, setChartVisited] = useState(false);
   const stripContainer = useRef<HTMLDivElement>(null);
@@ -534,7 +536,12 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
 
   useEffect(() => {
     const selectLinkedTab = () => {
-      const hash = window.location.hash.slice(1);
+      const arrival = resolveAlert(symbol, window.location.hash.slice(1));
+      const hash = arrival.tab;
+      if (arrival.direct) {
+        setAlertSymbol(symbol);
+        requestAnimationFrame(() => document.getElementById("ticker-research-panels")?.scrollIntoView({ block: "start" }));
+      }
       pendingSelection.current = null;
       setAnalystsOpen(hash === "consensus" || hash === "analysts");
       const tab = ACTIVITY_TAB_ALIASES[hash] ?? hash;
@@ -1110,10 +1117,20 @@ function TickerContextContents({ symbol, overview, chart, congressActivity, insi
     if (pendingSelection.current !== panel || !result) return;
     pendingSelection.current = null;
     trackPanel(panel, result);
-  }, [panel, result]);
+    alertResearch(symbol, panel, result);
+  }, [panel, result, symbol]);
 
   return (
     <section id="ticker-research-panels" className={`${cardClassName} scroll-mt-24 min-w-0 max-w-full overflow-hidden !rounded-lg !p-0 ${className ?? ""} xl:flex xl:min-h-0 xl:flex-col`}>
+      {alertSymbol === symbol && (
+        <aside aria-label="Watchlist research" className="flex flex-wrap items-center gap-3 border-b border-emerald-300/20 bg-emerald-400/5 px-4 py-3 text-sm text-slate-200">
+          <strong className="text-emerald-300">Your {symbol} alert</strong>
+          <span>Compare the price move with company releases and filings.</span>
+          <button type="button" className="text-emerald-300 underline" onClick={() => selectTab("chart")}>Price chart</button>
+          <button type="button" className="text-emerald-300 underline" onClick={() => selectTab("financials")}>Financials</button>
+          <button type="button" className="ml-auto text-slate-300" onClick={() => setAlertSymbol(null)}>Dismiss</button>
+        </aside>
+      )}
       <div className="flex items-stretch border-b border-white/10 bg-slate-950/55">
         <div ref={stripContainer} className="relative min-w-0 flex-1">
           <div

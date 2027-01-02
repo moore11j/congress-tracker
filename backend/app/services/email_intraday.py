@@ -153,6 +153,82 @@ def email_alert_sweep_lookback_minutes() -> int:
     return _env_int("EMAIL_ALERT_SWEEP_LOOKBACK_MINUTES", 60, minimum=1, maximum=1440)
 
 
+def _research_sweep(db, candidates, start, current, outside, disabled, preview):
+    from collections import defaultdict
+    from app.services.email_delivery import ResearchClaimConflict
+    from app.models import WatchlistResearchLink as Link
+    from app.services import watchlist_research as research
+
+    results, batches, seen = [], defaultdict(list), set()
+    keys = [_intraday_key(c) for c in candidates if research.is_stock(c)]
+    claimed, prior = set(), set()
+    for offset in range(0, len(keys), 400):
+        part = keys[offset:offset+400]
+        claimed.update(db.scalars(select(Link.member_hash).where(Link.member_hash.in_([research.digest(k) for k in part]))))
+        prior.update(db.scalars(select(EmailDelivery.idempotency_key).where(EmailDelivery.idempotency_key.in_(part))))
+    for c in candidates:
+        reason = c.skip_reason or _alert_skip_reason(c.user, "intraday_alerts")
+        if not reason and outside:
+            reason = "outside_market_hours"
+        if not reason and disabled and not preview:
+            reason = "intraday_disabled"
+        key = _intraday_key(c)
+        stock = research.is_stock(c)
+        if not reason and stock and (key in seen or key in prior or research.digest(key) in claimed):
+            reason = "duplicate_alert_already_sent"
+        if reason or not stock:
+            action = _preview_intraday_candidate if preview else _send_intraday_candidate
+            results.append(action(c,start,current,reason) if preview else action(db,c,start,current,reason))
+            continue
+        seen.add(key)
+        # Never wait for a future sweep. Only built-in moves for this recipient and session may share mail.
+        group = (c.user.id, c.template_key, key)
+        if c.context.get("_builtin_move") and _intraday_origin(c) == "price_rule":
+            group = (c.user.id, c.template_key, c.context["price_session_identity"].split(":")[1])
+        batches[group].append((c,key))
+    for batch in batches.values():
+        for offset in range(0,len(batch),research.MAX_ITEMS):
+            items = batch[offset:offset+research.MAX_ITEMS]
+            first,key = items[0]
+            if preview:
+                result = _preview_intraday_candidate(first,start,current,None)
+            else:
+                context = research.research_context(items,_frontend_base_url())
+                context["_watchlist_origin"] = _intraday_origin(first)
+                try:
+                    sent = send_email(db, to_email=first.user.email, template_key=first.template_key,
+                                      context=context,user_id=first.user.id,category="alerts",idempotency_key=key)
+                except ResearchClaimConflict:
+                    db.rollback()
+                    # Only a verified pre-provider collision can be split. Each pass
+                    # removes at least one claimed item, bounding work to MAX_ITEMS.
+                    keys = [k for _,k in items]
+                    taken = set(db.scalars(select(Link.member_hash).where(
+                        Link.member_hash.in_([research.digest(k) for k in keys]))))
+                    prior_keys = set(db.scalars(select(EmailDelivery.idempotency_key).where(
+                        EmailDelivery.idempotency_key.in_(keys))))
+                    remaining = []
+                    for member, member_key in items:
+                        if member_key in prior_keys or research.digest(member_key) in taken:
+                            results.append(_with_intraday_meta(
+                                _skip_result(member,"duplicate_alert_already_sent"),
+                                member,start,current,member_key))
+                        else:
+                            remaining.append(member)
+                    if len(remaining) == len(items):
+                        raise
+                    if remaining:
+                        results.extend(_research_sweep(db,remaining,start,current,outside,disabled,preview))
+                    continue
+                result = _with_intraday_meta(sent, first, start, current, key)
+            result.update(item_count=len(items),items_count=len(items))
+            result["rendered_preview"].update(items_count=len(items),sample_items=[
+                dict(ticker=c.ticker,event_type=c.event_type,trigger=c.trigger,score=c.score,amount=c.amount)
+                for c,_ in items])
+            results.append(result)
+    return results
+
+
 def run_intraday_alert_sweep(
     db: Session,
     *,
@@ -171,9 +247,21 @@ def run_intraday_alert_sweep(
     enabled = intraday_alerts_enabled()
     candidates = (_signal_intraday_candidates(db, since=window_start, limit=requested_limit, custom_price_only=True)
                   if custom_price_only else _collect_intraday_candidates(db, since=window_start, limit=requested_limit))
+    from app.services.watchlist_research import enabled as research_enabled
+    if research_enabled():
+        return _research_sweep(db,candidates,window_start,current,outside_market_hours,not enabled,should_dry_run)
+    # Disabling research must still honor every member of a previously queued group.
+    from app.models import WatchlistResearchLink as Link
+    from app.services.watchlist_research import digest
+    hashes = [digest(_intraday_key(c)) for c in candidates if c.watchlist_id is not None]
+    claimed = set()
+    for offset in range(0, len(hashes), 400):
+        claimed.update(db.scalars(select(Link.member_hash).where(Link.member_hash.in_(hashes[offset:offset+400]))))
     results: list[dict[str, Any]] = []
     for candidate in candidates:
         skip_reason = candidate.skip_reason or _alert_skip_reason(candidate.user, "intraday_alerts")
+        if claimed and digest(_intraday_key(candidate)) in claimed:
+            skip_reason = "duplicate_alert_already_sent"
         if skip_reason is None and outside_market_hours:
             skip_reason = "outside_market_hours"
         if skip_reason is None and not enabled and not should_dry_run:
@@ -194,7 +282,7 @@ def summarize_intraday_alert_results(results: list[dict[str, Any]]) -> dict[str,
             skip_reasons[str(reason)] = skip_reasons.get(str(reason), 0) + 1
     sent_count = sum(1 for item in results if item.get("status") in SEND_LIKE_STATUSES)
     return {
-        "candidate_count": len(results),
+        "candidate_count": sum(r.get("item_count", 1) for r in results),
         "sent_count": sent_count,
         "skipped_count": sum(1 for item in results if item.get("status") == "skipped"),
         "would_send_count": sum(1 for item in results if item.get("status") == "would_send"),
@@ -491,6 +579,8 @@ def _signal_alert_candidate(user: UserAccount, alert: MonitoringAlert, watchlist
     }
     if alert.source_type != "watchlist":
         context["_watchlist_origin"] = "other"
+    if is_custom_price_alert and payload.get("builtin_move") is True and payload.get("delivery") == "immediate":
+        context["_builtin_move"] = True
     price_reference_skip = None
     if is_custom_price_alert and (payload.get("daily_price_rule") or rule_name in DEFAULT_INTRADAY_PRICE_MOVE_ALERT_NAMES):
         # Price values/alert row IDs change across repeated observations. The

@@ -712,6 +712,7 @@ def evaluate_watchlist_custom_alerts(
                 "price_alert": matched_price_condition,
                 "trigger_price": trigger_price,
                 "daily_price_rule": _is_daily_price_rule(conditions),
+                "builtin_move": is_default_intraday_price_move_alert(rule),
                 "price_observation": observation,
                 "href": f"/watchlists/{watchlist_id}",
             }
