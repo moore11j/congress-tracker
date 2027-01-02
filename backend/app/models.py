@@ -5,7 +5,7 @@ import datetime as dt
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, Index, Text, UniqueConstraint, event, func, inspect, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Text, UniqueConstraint, event, func, inspect, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -1291,6 +1291,23 @@ class EmailTemplate(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+
+
+class WatchlistResearchLink(Base):
+    """Each original alert owns one durable claim, including secondary links in a grouped message."""
+    __tablename__ = "watchlist_research_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("email_deliveries.id", ondelete="CASCADE"), index=True)
+    member_hash: Mapped[str] = mapped_column(Text, unique=True)
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    symbol: Mapped[str] = mapped_column(Text)
+    clicked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    click_checked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    landed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    returned_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    researched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    panel: Mapped[Optional[str]] = mapped_column(Text)
 
 
 class EmailDelivery(Base):

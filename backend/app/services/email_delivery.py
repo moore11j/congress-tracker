@@ -92,6 +92,9 @@ def send_email(
 
     try:
         rendered = _render_template(template, context)
+        if context.get("_research_links"):
+            from app.services.watchlist_research import decorate
+            rendered = decorate(rendered, context["_research_links"])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     provider = _provider_name()
@@ -253,6 +256,9 @@ def _create_delivery(
         payload_json=json.dumps(_safe_payload(context), sort_keys=True),
     )
     db.add(delivery)
+    if status == "queued" and context.get("_research_links"):
+        from app.services.watchlist_research import reserve
+        reserve(db, delivery, context["_research_links"])
     db.commit()
     db.refresh(delivery)
     return delivery
@@ -264,7 +270,7 @@ def _safe_payload(context: dict[str, Any]) -> dict[str, Any]:
     origin = context.get("_watchlist_origin")
     return {
         **({"watchlist_origin": origin} if origin in ("price_rule", "watchlist_activity", "daily_digest", "other") else {}),
-        "context_keys": sorted(str(key) for key in context if key != "_watchlist_origin"),
+        "context_keys": sorted(str(key) for key in context if key not in {"_watchlist_origin", "_research_links", "_builtin_move"}),
         "redacted_fields": sorted(key for key in ("reset_url", "verification_url") if key in context),
     }
 

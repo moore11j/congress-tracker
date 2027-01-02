@@ -7167,6 +7167,40 @@ def admin_send_monthly_billing_statement_test(
     )
 
 
+class AlertInteraction(BaseModel):
+    token: str = Field(pattern=r"^[a-zA-Z0-9_-]{32}$")
+    symbol: str = Field(pattern=r"^[A-Z][A-Z0-9.-]{0,12}$")
+    stage: Literal["landing", "research"]
+    panel: str = Field(default="", max_length=24)
+
+
+@router.post("/analytics/watchlist-research", status_code=204)
+def watchlist_interaction(payload: AlertInteraction, request: Request, db: Session = Depends(get_db)):
+    from app.services import watchlist_research as research
+    flags = request.cookies.get("walnut_privacy_consent","").split(".")
+    local_test = (os.getenv("APP_ENV") in {"test", "development"} and not os.getenv("FLY_APP_NAME")
+                  and not _is_production_env() and request.url.hostname in {"127.0.0.1", "localhost"}
+                  and request.headers.get("origin") == str(request.base_url).rstrip("/"))
+    if (research.enabled() and (_analytics_request_allowed(request) or local_test)
+            and "v1" in flags and "a1" in flags and "a0" not in flags
+            and request.headers.get("sec-gpc") != "1"):
+        try:
+            user = current_user(db,request,required=False)
+        except HTTPException:
+            return Response(status_code=204)
+        research.record(db,payload.token,payload.symbol,payload.stage,payload.panel,user,datetime.now(timezone.utc))
+    return Response(status_code=204)
+
+
+@router.get("/admin/email/watchlist-engagement")
+def watchlist_engagement(request: Request, db: Session = Depends(get_db), days: int = Query(28,ge=1,le=90)):
+    from app.services import watchlist_research as research
+    require_admin_user(db,request)
+    if not research.enabled():
+        raise HTTPException(status_code=404,detail="Unavailable")
+    return research.report(db,datetime.now(timezone.utc),days)
+
+
 @router.get("/admin/email/deliveries")
 def admin_email_deliveries(
     request: Request,
