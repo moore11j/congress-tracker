@@ -498,7 +498,8 @@ def test_prepared_publisher_uses_revision_guard_between_commits(pg, monkeypatch)
         result=batch.publish_13f_batch(db,identifier_documents=[],limit=2,use_prepared_peers=True)
         assert [r['document_id'] for r in result['results']]==[prior_id,current_id]
         assert result['results'][1]['derived_state']=='published' and result['feed_events']>0
-        assert len(full)==0 and len(light)==3 and len(payloads)==2
+        # One preflight plus two checks per filing, before projection and under the commit lock.
+        assert len(full) == 0 and len(light) == 1 + 2 * len(result['results']) and len(payloads) == 2
 
 
 def test_disk_preparation_still_checks_corrupt_payload_before_any_publication(pg):
@@ -579,3 +580,99 @@ def test_pinned_inventory_reader_reuses_old_parses_without_relabelling(pg, monke
         db.commit()
         with pytest.raises(ValueError, match="checksum"):
             list(preparation.prepared_records(db))
+
+
+def _publication_fixture(pg):
+    with Session(pg) as db:
+        mappings(db)
+        select_feed_source(db, feed='sec_13f', provider='sec_edgar', publish_since=SINCE,
+                           expected_generation=0, reason='Owned publication fixture')
+        db.commit()
+        for doc in pair():
+            stage(db, doc)
+        warm(db)
+        db.add(DirectFeedDocument(feed='sec_form4', source_key='other', source_url='fixture'))
+        db.commit()
+
+
+def _publish_fixture(engine):
+    with Session(engine) as db:
+        return batch.publish_13f_batch(db, identifier_documents=[], use_prepared_peers=True)
+
+
+def _visible_counts(engine):
+    from app.models import InstitutionalFiling, InstitutionalPosition, Event, EmailDelivery
+
+    with Session(engine) as db:
+        return tuple(db.scalar(select(func.count()).select_from(model)) for model in (
+            DirectFeedPublication, InstitutionalFiling, InstitutionalPosition, Event, EmailDelivery))
+
+
+def test_unrelated_feed_can_write_during_projection(pg, monkeypatch):
+    from app.services import direct_13f_worker as worker
+
+    _publication_fixture(pg)
+    project = worker._project_new_13f
+    updates = []
+
+    def concurrent_writer(*args, **kwargs):
+        with pg.begin() as other:
+            other.execute(text("SET LOCAL lock_timeout='150ms'"))
+            for assignment in ("checked_at=now()", "reconciliation_json='{}'"):
+                updates.append(other.execute(text(
+                    "UPDATE direct_feed_documents SET " + assignment + " WHERE feed='sec_form4'"
+                )).rowcount)
+        return project(*args, **kwargs)
+
+    monkeypatch.setattr(worker, '_project_new_13f', concurrent_writer)
+    result = _publish_fixture(pg)
+    assert result['processed'] == 2 and result['feed_events'] > 0
+    assert updates == [1, 1, 1, 1]
+    assert _publish_fixture(pg)['processed'] == 0
+
+
+@pytest.mark.parametrize('change', [
+    "UPDATE direct_feed_documents SET checked_at=now() WHERE id=:peer",
+    "UPDATE direct_feed_revisions SET source_bytes=source_bytes WHERE document_id=:peer",
+    "UPDATE prepared_13f_parses SET payload_json=payload_json WHERE document_id=:peer",
+    "DELETE FROM prepared_13f_parses WHERE document_id=:peer",
+    "UPDATE direct_feed_documents SET feed='sec_13f', status='parsed' WHERE feed='sec_form4'",
+    "busy",
+])
+def test_commit_guard_rejects_concurrent_change(pg, monkeypatch, change):
+    from sqlalchemy.exc import OperationalError
+    from app.services import direct_13f_worker as worker
+
+    _publication_fixture(pg)
+    before = _visible_counts(pg)
+    project = worker._project_new_13f
+    with pg.connect() as other:
+        def changed_after_projection(db, document, **kwargs):
+            result = project(db, document, **kwargs)
+            peer = other.execute(select(DirectFeedDocument.id).where(
+                DirectFeedDocument.feed == 'sec_13f',
+                DirectFeedDocument.source_key != document['metadata']['key'])).scalar_one()
+            if change == 'busy':
+                other.execute(text("UPDATE direct_feed_documents SET checked_at=now() WHERE feed='sec_form4'"))
+            else:
+                assert other.execute(text(change), {'peer': peer}).rowcount == 1
+                other.commit()
+            return result
+
+        monkeypatch.setattr(worker, '_project_new_13f', changed_after_projection)
+        if change == 'busy':
+            with pytest.raises(OperationalError) as failure:
+                _publish_fixture(pg)
+            assert failure.value.orig.sqlstate == '55P03'
+        else:
+            with pytest.raises(ValueError, match='Complete institutional preparation changed'):
+                _publish_fixture(pg)
+    assert _visible_counts(pg) == before
+
+
+def test_commit_guard_rejects_stale_snapshot(pg):
+    _publication_fixture(pg)
+    before = _visible_counts(pg)
+    with pytest.raises(ValueError, match='read-committed'):
+        _publish_fixture(pg.execution_options(isolation_level='REPEATABLE READ'))
+    assert _visible_counts(pg) == before
