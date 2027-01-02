@@ -84,6 +84,37 @@ def test_grouped_across_sweeps_and_reordering(account,monkeypatch):
     assert db.query(Link).count()==3
 
 
+def test_disable_after_group_keeps_secondary_claim(account,monkeypatch):
+    db,u,w,calls=account
+    a,b,c=[stock(u,w,x) for x in ("NVDA","MSFT","AAPL")]
+    run(db,[a,b],monkeypatch)
+    monkeypatch.setenv("WALNUT_WATCHLIST_RESEARCH","0")
+    assert run(db,[b],monkeypatch,True)[0]["status"]=="skipped"
+    run(db,[b,a,c],monkeypatch)
+    assert len(calls)==2 and db.query(Link).count()==2
+    assert "#events~" not in calls[1]["body_text"]
+    monkeypatch.setenv("WALNUT_WATCHLIST_RESEARCH","1")
+    run(db,[c,b,a],monkeypatch)
+    assert len(calls)==2
+
+
+@pytest.mark.parametrize("index",[0,1])
+def test_competing_sweep_preserves_unclaimed_member(account,monkeypatch,index):
+    db,u,w,calls=account
+    items=[stock(u,w,x) for x in ("MSFT","NVDA")]
+    original=mail.send_email
+    def race(*args,**kwargs):
+        monkeypatch.setattr(mail,"send_email",original)
+        run(db,[items[index]],monkeypatch)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(mail,"send_email",race)
+    results=run(db,items,monkeypatch)
+    assert sorted(row["status"] for row in results)==["sent","skipped"]
+    assert len(calls)==2 and db.query(Link).count()==db.query(EmailDelivery).count()==2
+    for symbol in ("MSFT","NVDA"):
+        assert sum("/ticker/"+symbol+"#" in entry["body_text"] for entry in calls)==1
+
+
 def test_individual_rules_and_recipients(account,monkeypatch):
     db,u,w,calls=account
     other=_user(db,"other@example.test")

@@ -155,7 +155,7 @@ def email_alert_sweep_lookback_minutes() -> int:
 
 def _research_sweep(db, candidates, start, current, outside, disabled, preview):
     from collections import defaultdict
-    from sqlalchemy.exc import IntegrityError
+    from app.services.email_delivery import ResearchClaimConflict
     from app.models import WatchlistResearchLink as Link
     from app.services import watchlist_research as research
 
@@ -198,12 +198,28 @@ def _research_sweep(db, candidates, start, current, outside, disabled, preview):
                 try:
                     sent = send_email(db, to_email=first.user.email, template_key=first.template_key,
                                       context=context,user_id=first.user.id,category="alerts",idempotency_key=key)
-                except IntegrityError:
+                except ResearchClaimConflict:
                     db.rollback()
-                    # A concurrent winner may own only part of this group. Never mark the rest sent.
-                    if not db.scalar(select(Link.id).where(Link.member_hash.in_([research.digest(k) for _,k in items])).limit(1)):
+                    # Only a verified pre-provider collision can be split. Each pass
+                    # removes at least one claimed item, bounding work to MAX_ITEMS.
+                    keys = [k for _,k in items]
+                    taken = set(db.scalars(select(Link.member_hash).where(
+                        Link.member_hash.in_([research.digest(k) for k in keys]))))
+                    prior_keys = set(db.scalars(select(EmailDelivery.idempotency_key).where(
+                        EmailDelivery.idempotency_key.in_(keys))))
+                    remaining = []
+                    for member, member_key in items:
+                        if member_key in prior_keys or research.digest(member_key) in taken:
+                            results.append(_with_intraday_meta(
+                                _skip_result(member,"duplicate_alert_already_sent"),
+                                member,start,current,member_key))
+                        else:
+                            remaining.append(member)
+                    if len(remaining) == len(items):
                         raise
-                    sent = _skip_result(first,"concurrent_claim_recheck_next_sweep")
+                    if remaining:
+                        results.extend(_research_sweep(db,remaining,start,current,outside,disabled,preview))
+                    continue
                 result = _with_intraday_meta(sent, first, start, current, key)
             result.update(item_count=len(items),items_count=len(items))
             result["rendered_preview"].update(items_count=len(items),sample_items=[
@@ -234,9 +250,18 @@ def run_intraday_alert_sweep(
     from app.services.watchlist_research import enabled as research_enabled
     if research_enabled():
         return _research_sweep(db,candidates,window_start,current,outside_market_hours,not enabled,should_dry_run)
+    # Disabling research must still honor every member of a previously queued group.
+    from app.models import WatchlistResearchLink as Link
+    from app.services.watchlist_research import digest
+    hashes = [digest(_intraday_key(c)) for c in candidates if c.watchlist_id is not None]
+    claimed = set()
+    for offset in range(0, len(hashes), 400):
+        claimed.update(db.scalars(select(Link.member_hash).where(Link.member_hash.in_(hashes[offset:offset+400]))))
     results: list[dict[str, Any]] = []
     for candidate in candidates:
         skip_reason = candidate.skip_reason or _alert_skip_reason(candidate.user, "intraday_alerts")
+        if claimed and digest(_intraday_key(candidate)) in claimed:
+            skip_reason = "duplicate_alert_already_sent"
         if skip_reason is None and outside_market_hours:
             skip_reason = "outside_market_hours"
         if skip_reason is None and not enabled and not should_dry_run:
